@@ -1,4 +1,4 @@
-<!-- dsh-local-memory: schema=1; generated_by=dsh-local-memory/0.1.0 -->
+<!-- dsh-local-memory: schema=1; generated_by=dsh-local-memory/0.3.0 -->
 
 # .agents
 
