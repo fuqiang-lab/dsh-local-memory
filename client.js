@@ -1,0 +1,1202 @@
+/**
+ * Project memory settings page — the Client half of dsh-local-memory.
+ *
+ * Three tabs:
+ *   1. 记忆文件  — list and read project.md / daily files for a workspace.
+ *   2. 用户画像  — edit the shared user.md file.
+ *   3. 模型      — pick a DSH model or a custom OpenAI-compatible endpoint.
+ *
+ * The page reaches its Host half over the loopback route the Host registers;
+ * the route path is discovered per activation because saving a setting restarts
+ * the plugin and therefore mints a new path.
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-local-memory',
+  factory(require) {
+    const React = require('react')
+    const { jsx, jsxs } = require('react/jsx-runtime')
+
+    const NS = 'dsh-local-memory'
+    const localeRun = new Map()
+    let ctxLocale
+
+    // -----------------------------------------------------------------------
+    // Copy
+    // -----------------------------------------------------------------------
+    const zh = {
+      nav: '项目记忆',
+      title: '项目记忆',
+      intro: '查看本项目的记忆文件、维护用户画像，并选择用于记忆合并的模型。',
+      tabs: { files: '记忆文件', profile: '用户画像', model: '模型' },
+      loading: '正在读取…',
+      retry: '重试',
+      refresh: '刷新',
+      save: '保存',
+      saved: '已保存。',
+      error: { network: '无法连接到记忆插件，请确认插件仍在运行。', problem: '操作失败' },
+      files: {
+        project: '项目',
+        projectPath: '归档目录',
+        choose: '工作区',
+        title: '文件',
+        empty: '这个项目还没有归档文件。先在会话中产生轮次，或配置模型等待合并。',
+        noProject: '当前没有可查看的工作区。',
+        asOf: 'as_of',
+        none: '未生成 project.md',
+        pending: '待合并轮次',
+        badLines: '坏行',
+        segments: '段',
+        modified: '修改于',
+        chars: '字符',
+        select: '选择左侧文件查看内容。',
+        openHint: '点击文件，在弹出窗口中查看内容。',
+        close: '关闭',
+        loadingFile: '正在读取文件…',
+        fontSize: '字号',
+        fontSmaller: '缩小字号',
+        fontLarger: '放大字号',
+        fontReset: '恢复默认字号',
+        lastMerge: '上次合并',
+        lastFold: '上次折叠',
+      },
+      profile: {
+        intro: '这个文件只由你维护，插件只读取。它保存在 DSH 的用户目录，不进入项目归档。',
+        path: '文件位置',
+        missing: '还没有 user.md；下面的内容是模板，保存后即创建。',
+        exists: '已保存',
+        updated: '更新于',
+        chars: '字符',
+        limit: '上限',
+        save: '保存画像',
+        reload: '重新读取',
+        discard: '放弃修改',
+        saved: '用户画像已保存。',
+        unsaved: '有未保存的修改。',
+      },
+      model: {
+        intro: '合并会把“当前段 + 待合并轮次 + 摘要”发送给所选模型。未确认数据出口时插件只记录、不合并。',
+        route: '模型来源',
+        dsh: '使用 DSH 已有模型',
+        custom: '自定义接口',
+        none: '不配置（只记录）',
+        provider: 'Provider',
+        providerHint: '来自当前 DSH 组合已注册的 provider。',
+        model: '模型',
+        modelHint: '从列表选择，或直接填写 provider 支持的模型 id。',
+        refreshModels: '刷新模型列表',
+        loadingModels: '正在读取模型…',
+        noModels: '这个 provider 没有返回模型；可以直接填写模型 id。',
+        baseURL: '接口地址',
+        baseURLHint: 'OpenAI 兼容接口，例如 https://host/v1；localhost 或内网地址的 http 需要允许本地/内网 http。',
+        apiKeyRef: 'API Key',
+        apiKeyHint: '直接填密钥会保存到 DSH 凭据；填 $ENV_NAME 使用环境变量。密钥本身不写入插件配置。留空表示保持当前密钥。',
+        allowInsecure: '允许本地/内网 http 接口',
+        egress: '我确认合并会把项目文本发送给该模型',
+        egressWarning: '这是数据出口确认；勾选并保存后，空闲或达到轮次上限时会自动调用模型。',
+        current: '当前',
+        ready: '可以合并',
+        blocked: '不会合并',
+        egressMissing: '未确认数据出口',
+        notConfigured: '未配置模型',
+        save: '保存模型设置',
+        saved: '模型设置已保存，插件正在重启以应用新配置。',
+        clear: '清除模型',
+        refreshCustom: '刷新模型列表',
+        customModels: '接口返回的模型',
+        noCustomModels: '还没有刷新模型列表。',
+        writable: '配置文件不可写',
+        writableHint: '这个插件不是从 profile 配置加载的，设置页无法保存模型配置。',
+      },
+    }
+    const en = {
+      nav: 'Project memory',
+      title: 'Project memory',
+      intro: 'Inspect this project’s memory files, maintain your user profile, and choose the model used for merges.',
+      tabs: { files: 'Files', profile: 'Profile', model: 'Model' },
+      loading: 'Loading…',
+      retry: 'Retry',
+      refresh: 'Refresh',
+      save: 'Save',
+      saved: 'Saved.',
+      error: { network: 'Cannot reach the memory plugin. Check that it is still running.', problem: 'The operation failed' },
+      files: {
+        project: 'Project',
+        projectPath: 'Archive',
+        choose: 'Workspace',
+        title: 'Files',
+        empty: 'No archive files yet. Produce a turn in a session, or configure a model and wait for a merge.',
+        noProject: 'No workspace is available to inspect.',
+        asOf: 'as_of',
+        none: 'project.md not generated',
+        pending: 'Pending turns',
+        badLines: 'Bad lines',
+        segments: 'segments',
+        modified: 'Modified',
+        chars: 'chars',
+        select: 'Select a file on the left.',
+        openHint: 'Click a file to open it in a dialog.',
+        close: 'Close',
+        loadingFile: 'Reading file…',
+        fontSize: 'Text size',
+        fontSmaller: 'Decrease text size',
+        fontLarger: 'Increase text size',
+        fontReset: 'Reset text size',
+        lastMerge: 'Last merge',
+        lastFold: 'Last fold',
+      },
+      profile: {
+        intro: 'You own this file; the plugin only reads it. It lives in the DSH user directory, not in a project archive.',
+        path: 'Location',
+        missing: 'No user.md yet; the text below is a template and is created when you save.',
+        exists: 'Saved',
+        updated: 'Updated',
+        chars: 'chars',
+        limit: 'limit',
+        save: 'Save profile',
+        reload: 'Reload',
+        discard: 'Discard changes',
+        saved: 'User profile saved.',
+        unsaved: 'Unsaved changes.',
+      },
+      model: {
+        intro: 'A merge sends the current segment, pending turns, and the digest to the selected model. Without egress acknowledgement the plugin only journals.',
+        route: 'Model source',
+        dsh: 'Use an existing DSH model',
+        custom: 'Custom endpoint',
+        none: 'None (journal only)',
+        provider: 'Provider',
+        providerHint: 'Registered in the current DSH composition.',
+        model: 'Model',
+        modelHint: 'Pick from the list or type a model id the provider supports.',
+        refreshModels: 'Refresh models',
+        loadingModels: 'Loading models…',
+        noModels: 'This provider returned no models; type the model id instead.',
+        baseURL: 'Endpoint',
+        baseURLHint: 'OpenAI-compatible endpoint, e.g. https://host/v1; localhost or LAN http needs the local/LAN-http switch.',
+        apiKeyRef: 'API key',
+        apiKeyHint: 'A literal key is stored in DSH credentials; $ENV_NAME uses an environment variable. The key never enters the plugin config. Leave blank to keep the current key.',
+        allowInsecure: 'Allow local/LAN http endpoint',
+        egress: 'I acknowledge that merges send project text to this model',
+        egressWarning: 'This is the egress consent. After saving, idle or max-turn merges call the model automatically.',
+        current: 'Current',
+        ready: 'merging enabled',
+        blocked: 'merging disabled',
+        egressMissing: 'egress not acknowledged',
+        notConfigured: 'No model configured',
+        save: 'Save model settings',
+        saved: 'Model settings saved; the plugin is restarting to apply them.',
+        clear: 'Clear model',
+        refreshCustom: 'Refresh models',
+        customModels: 'Models returned by the endpoint',
+        noCustomModels: 'No model list has been fetched yet.',
+        writable: 'Config not writable',
+        writableHint: 'This plugin was not loaded from the profile, so model settings cannot be saved here.',
+      },
+    }
+
+    function readLocaleId(bound) {
+      const fromProp = bound?.getLocale?.()?.active
+      if (typeof fromProp === 'string') return fromProp
+      try {
+        const direct = ctxLocale?.getSnapshot?.()?.active
+        if (typeof direct === 'string') return direct
+      } catch {
+        /* teardown */
+      }
+      return undefined
+    }
+
+    function pickCopy(bound) {
+      const id = readLocaleId(bound)
+      return typeof id === 'string' && /^en/i.test(id) ? en : zh
+    }
+
+    // -----------------------------------------------------------------------
+    // Host transport
+    // -----------------------------------------------------------------------
+    const DISCOVERY_PATH = '/plugin/dsh-local-memory/endpoint'
+    let endpointPromise
+
+    function endpoint() {
+      if (endpointPromise === undefined) {
+        endpointPromise = callRaw(DISCOVERY_PATH, { method: 'GET' })
+          .then(payload => {
+            if (typeof payload?.path === 'string' && payload.path !== '') return payload.path
+            throw new Error('the memory plugin did not return a route')
+          })
+          .catch(error => {
+            endpointPromise = undefined
+            throw error
+          })
+      }
+      return endpointPromise
+    }
+
+    function forgetEndpoint() {
+      endpointPromise = undefined
+    }
+
+    const RESTART_BACKOFF_MS = [0, 80, 160, 320, 640, 1000]
+
+    function isRestartingChannel(error) {
+      const message = String(error?.message ?? '')
+      return message === 'HTTP 404'
+        || message === 'HTTP 403'
+        || message === 'the memory plugin did not return a route'
+        || error instanceof TypeError
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => {
+        setTimeout(resolve, ms)
+      })
+    }
+
+    function callRaw(path, init) {
+      return fetch(path, { ...init, cache: 'no-store', credentials: 'same-origin' }).then(async response => {
+        const text = await response.text()
+        let payload
+        try {
+          payload = text === '' ? {} : JSON.parse(text)
+        } catch {
+          payload = { problem: text.slice(0, 400) }
+        }
+        if (!response.ok) {
+          const json = (response.headers.get('content-type') ?? '').includes('application/json')
+          const detail = json && typeof payload?.problem === 'string' ? payload.problem : `HTTP ${response.status}`
+          throw new Error(detail)
+        }
+        return payload
+      })
+    }
+
+    async function callOnce(method, args) {
+      const path = await endpoint()
+      const payload = await callRaw(`${path}?method=${encodeURIComponent(method)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(args ?? {}),
+      })
+      if (typeof payload?.problem === 'string') throw new Error(payload.problem)
+      return payload
+    }
+
+    async function call(method, args) {
+      let failure
+      for (const delay of RESTART_BACKOFF_MS) {
+        if (delay > 0) await sleep(delay)
+        try {
+          return await callOnce(method, args)
+        } catch (error) {
+          if (!isRestartingChannel(error)) throw error
+          failure = error
+          forgetEndpoint()
+        }
+      }
+      throw failure
+    }
+
+    // -----------------------------------------------------------------------
+    // Small controls
+    // -----------------------------------------------------------------------
+    const CSS = `
+.dlm-section{display:flex;flex-direction:column;gap:14px;min-width:0;color:var(--dsw-alias-label-primary);font-family:inherit}
+.dlm-title{margin:0;font-size:18px;line-height:26px;font-weight:600}
+.dlm-intro{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;max-width:720px}
+.dlm-tabs{display:flex;gap:2px;border-bottom:.5px solid var(--dsw-alias-border-l1);margin-top:2px}
+.dlm-tab{font:inherit;font-size:13px;line-height:20px;padding:7px 12px;color:var(--dsw-alias-label-secondary);background:transparent;border:none;border-bottom:2px solid transparent;cursor:pointer}
+.dlm-tab:hover{color:var(--dsw-alias-label-primary)}
+.dlm-tab[data-active=true]{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-brand-primary);font-weight:600}
+.dlm-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.dlm-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dlm-label{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dlm-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;max-width:680px}
+.dlm-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dlm-chip[data-tone=ok]{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-success-primary)}
+.dlm-chip[data-tone=warn]{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-warn-primary)}
+.dlm-chip[data-tone=bad]{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-error-primary)}
+.dlm-button{font:inherit;font-size:13px;line-height:20px;cursor:pointer;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;padding:5px 12px}
+.dlm-button:hover:not(:disabled){background:var(--dsw-alias-bg-overlay)}
+.dlm-button:disabled{cursor:default;opacity:.55}
+.dlm-button[data-variant=primary]{background:var(--dsw-alias-brand-primary);border-color:transparent;color:var(--dsw-alias-label-inverse,#fff)}
+.dlm-button[data-variant=danger]{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary))}
+.dlm-input,.dlm-select,.dlm-textarea{font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;padding:5px 8px;box-sizing:border-box}
+.dlm-input,.dlm-select{min-width:180px;max-width:420px}
+.dlm-input:focus-visible,.dlm-select:focus-visible,.dlm-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
+.dlm-textarea{width:100%;min-height:320px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:18px}
+.dlm-field{display:flex;flex-direction:column;gap:4px;max-width:680px}
+.dlm-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px;align-items:start}
+.dlm-list{display:flex;flex-direction:column;gap:2px;max-height:420px;overflow:auto;border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;padding:4px}
+.dlm-file{font:inherit;text-align:left;background:transparent;border:none;border-radius:6px;padding:8px 10px;cursor:pointer;color:var(--dsw-alias-label-secondary);display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:14px}
+.dlm-file:hover{background:var(--dsw-alias-bg-layer-2)}
+.dlm-file:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-1px}
+.dlm-file[data-active=true]{background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary)}
+.dlm-file-name{font-size:calc(var(--dlm-read-font-size,14px) - 1px);line-height:1.45;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dlm-file-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);text-align:right;white-space:nowrap}
+.dlm-pre{margin:0;padding:12px 14px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;max-height:440px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--dlm-read-font-size,14px);line-height:1.6;color:var(--dsw-alias-label-primary)}
+.dlm-font-controls{display:inline-flex;align-items:center;gap:2px;padding:1px;border:.5px solid var(--dsw-alias-border-l1);border-radius:7px;background:var(--dsw-alias-bg-layer-1)}
+.dlm-font-button{font:inherit;font-size:12px;line-height:18px;cursor:pointer;color:var(--dsw-alias-label-secondary);background:transparent;border:none;border-radius:5px;padding:2px 8px}
+.dlm-font-button:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.dlm-font-button:disabled{cursor:default;opacity:.45}
+.dlm-font-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-1px}
+.dlm-font-value{min-width:36px;text-align:center;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.dlm-dialog{width:min(920px,92vw);max-height:86vh;margin:auto;padding:0;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background-color:var(--dsw-alias-bg-base,Canvas);background-image:linear-gradient(var(--dsw-alias-bg-overlay,transparent),var(--dsw-alias-bg-overlay,transparent));color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;box-shadow:0 18px 60px rgba(0,0,0,.28)}
+.dlm-dialog:not([open]){display:none}
+.dlm-dialog::backdrop{background:rgba(0,0,0,.45)}
+.dlm-dialog-head{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.dlm-dialog-heading{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.dlm-dialog-title{margin:0;font-size:calc(var(--dlm-read-font-size,14px) + 1px);line-height:1.45;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlm-dialog-meta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dlm-dialog-body{overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.dlm-dialog-body .dlm-pre{max-height:none;border:none;padding:0;background:transparent}
+.dlm-dialog-foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.dlm-empty{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.dlm-error{margin:0;color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));font-size:13px;line-height:20px}
+.dlm-ok{margin:0;color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-secondary));font-size:12px;line-height:18px}
+.dlm-card{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
+.dlm-check{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dlm-check input{margin-top:3px}
+.dlm-divider{height:.5px;background:var(--dsw-alias-border-l1);margin:2px 0}
+`
+
+    function useAsync(run, deps) {
+      const [state, setState] = React.useState({ status: 'loading', data: undefined, error: undefined })
+      const [nonce, setNonce] = React.useState(0)
+      React.useEffect(() => {
+        let live = true
+        setState({ status: 'loading', data: undefined, error: undefined })
+        run()
+          .then(data => {
+            if (live) setState({ status: 'ready', data, error: undefined })
+          })
+          .catch(error => {
+            if (live) setState({ status: 'failed', data: undefined, error: String(error?.message ?? error) })
+          })
+        return () => {
+          live = false
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [...deps, nonce])
+      return [state, () => setNonce(n => n + 1)]
+    }
+
+    function Loading({ t }) {
+      return jsx('p', { className: 'dlm-empty', children: t.loading })
+    }
+
+    function Failure({ t, error, onRetry }) {
+      return jsxs('div', {
+        className: 'dlm-panel',
+        children: [
+          jsx('p', { className: 'dlm-error', children: t.error.network }),
+          jsx('p', { className: 'dlm-hint', children: error }),
+          jsx('button', { type: 'button', className: 'dlm-button', onClick: onRetry, children: t.retry }),
+        ],
+      })
+    }
+
+    function Chips({ rows }) {
+      return jsx('div', {
+        className: 'dlm-row',
+        children: rows.filter(Boolean).map((row, index) => jsx('span', {
+          className: 'dlm-chip',
+          'data-tone': row.tone,
+          children: row.text,
+        }, `${row.text}-${index}`)),
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // Files tab
+    // -----------------------------------------------------------------------
+    const FONT_KEY = 'dsh-local-memory:read-font-size'
+    const FONT_DEFAULT = 14
+    const FONT_MIN = 10
+    const FONT_MAX = 24
+
+    function readStoredFontSize() {
+      try {
+        const value = Number(window.localStorage?.getItem(FONT_KEY))
+        if (Number.isFinite(value) && value >= FONT_MIN && value <= FONT_MAX) return Math.round(value)
+      } catch {
+        // Private contexts can refuse localStorage; the effect just loses persistence.
+      }
+      return FONT_DEFAULT
+    }
+
+    function FontControls({ size, onChange, t }) {
+      const set = next => onChange(Math.min(FONT_MAX, Math.max(FONT_MIN, next)))
+      return jsxs('div', {
+        className: 'dlm-font-controls',
+        role: 'group',
+        'aria-label': t.files.fontSize,
+        children: [
+          jsx('button', {
+            type: 'button',
+            className: 'dlm-font-button',
+            disabled: size <= FONT_MIN,
+            title: t.files.fontSmaller,
+            'aria-label': t.files.fontSmaller,
+            onClick: () => set(size - 1),
+            children: 'A−',
+          }),
+          jsx('span', { className: 'dlm-font-value', children: `${size}px` }),
+          jsx('button', {
+            type: 'button',
+            className: 'dlm-font-button',
+            disabled: size >= FONT_MAX,
+            title: t.files.fontLarger,
+            'aria-label': t.files.fontLarger,
+            onClick: () => set(size + 1),
+            children: 'A+',
+          }),
+          jsx('button', {
+            type: 'button',
+            className: 'dlm-font-button',
+            disabled: size === FONT_DEFAULT,
+            title: t.files.fontReset,
+            'aria-label': t.files.fontReset,
+            onClick: () => set(FONT_DEFAULT),
+            children: '↺',
+          }),
+        ],
+      })
+    }
+
+    function FilesTab({ t }) {
+      const [overview, reloadOverview] = useAsync(() => call('overview', {}), [])
+      const [selectedRoot, setSelectedRoot] = React.useState(undefined)
+      const [dialog, setDialog] = React.useState(undefined)
+      const [fontSize, setFontSize] = React.useState(readStoredFontSize)
+      const dialogRef = React.useRef(null)
+
+      const changeFontSize = next => {
+        const value = Math.min(FONT_MAX, Math.max(FONT_MIN, next))
+        setFontSize(value)
+        try {
+          window.localStorage?.setItem(FONT_KEY, String(value))
+        } catch {
+          // Persistence is a convenience; the current view still changes.
+        }
+      }
+
+      React.useEffect(() => {
+        if (selectedRoot !== undefined || overview.status !== 'ready') return
+        const first = overview.data?.projects?.[0]
+        if (first !== undefined) setSelectedRoot(first.path)
+      }, [overview, selectedRoot])
+
+      const [listing, reloadListing] = useAsync(
+        () => (selectedRoot === undefined ? Promise.resolve(undefined) : call('files', { projectRoot: selectedRoot })),
+        [selectedRoot],
+      )
+
+      React.useEffect(() => {
+        if (dialog === undefined) return undefined
+        const element = dialogRef.current
+        if (element !== null && !element.open) element.showModal()
+        return () => {
+          if (element !== null && element.open) element.close()
+        }
+      }, [dialog?.name])
+
+      function openFile(name) {
+        setDialog({ name, status: 'loading' })
+        call('file', { projectRoot: selectedRoot, name })
+          .then(data => {
+            setDialog(current => (current?.name === name ? { name, status: 'ready', data } : current))
+          })
+          .catch(error => {
+            setDialog(current => (current?.name === name
+              ? { name, status: 'failed', error: String(error?.message ?? error) }
+              : current))
+          })
+      }
+
+      if (overview.status === 'loading') return jsx(Loading, { t })
+      if (overview.status === 'failed') return jsx(Failure, { t, error: overview.error, onRetry: reloadOverview })
+      const projects = overview.data?.projects ?? []
+      if (projects.length === 0) return jsx('p', { className: 'dlm-empty', children: t.files.noProject })
+
+      const data = listing.data
+      const dialogData = dialog?.status === 'ready' ? dialog.data : undefined
+
+      const fileDialog = dialog === undefined ? null : jsxs('dialog', {
+        ref: dialogRef,
+        className: 'dlm-dialog',
+        style: { '--dlm-read-font-size': `${fontSize}px` },
+        'aria-label': dialog.name,
+        onClose: () => setDialog(undefined),
+        onClick: event => {
+          if (event.target === event.currentTarget) dialogRef.current?.close()
+        },
+        children: [
+          jsxs('div', {
+            className: 'dlm-dialog-head',
+            children: [
+              jsxs('div', {
+                className: 'dlm-dialog-heading',
+                children: [
+                  jsx('h3', { className: 'dlm-dialog-title', children: dialog.name }),
+                  jsx('span', {
+                    className: 'dlm-dialog-meta',
+                    children: dialogData === undefined
+                      ? t.files.loadingFile
+                      : `${dialogData.chars ?? 0} ${t.files.chars}`
+                        + (dialogData.modified ? ` · ${t.files.modified} ${dialogData.modified}` : ''),
+                  }),
+                ],
+              }),
+              jsx(FontControls, { size: fontSize, onChange: changeFontSize, t }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                onClick: () => dialogRef.current?.close(),
+                children: t.files.close,
+              }),
+            ],
+          }),
+          jsx('div', {
+            className: 'dlm-dialog-body',
+            children: dialog.status === 'loading'
+              ? jsx('p', { className: 'dlm-empty', children: t.files.loadingFile })
+              : dialog.status === 'failed'
+                ? jsx('p', { className: 'dlm-error', children: dialog.error })
+                : jsx('pre', { className: 'dlm-pre', children: dialogData?.text ?? '' }),
+          }),
+          jsx('div', {
+            className: 'dlm-dialog-foot',
+            children: jsx('button', {
+              type: 'button',
+              className: 'dlm-button',
+              onClick: () => dialogRef.current?.close(),
+              children: t.files.close,
+            }),
+          }),
+        ],
+      })
+
+      return jsxs('div', {
+        className: 'dlm-panel',
+        style: { '--dlm-read-font-size': `${fontSize}px` },
+        children: [
+          jsxs('div', {
+            className: 'dlm-row',
+            children: [
+              jsx('label', { className: 'dlm-label', children: t.files.choose }),
+              jsx('select', {
+                className: 'dlm-select',
+                value: selectedRoot ?? '',
+                onChange: event => {
+                  setSelectedRoot(event.currentTarget.value)
+                  setDialog(undefined)
+                },
+                children: projects.map(project => jsx('option', {
+                  value: project.path,
+                  children: `${project.title} · ${project.path}`,
+                }, project.path)),
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                onClick: () => {
+                  reloadOverview()
+                  reloadListing()
+                },
+                children: t.refresh,
+              }),
+              jsx(FontControls, { size: fontSize, onChange: changeFontSize, t }),
+            ],
+          }),
+          listing.status === 'loading' ? jsx(Loading, { t }) : null,
+          listing.status === 'failed' ? jsx(Failure, { t, error: listing.error, onRetry: reloadListing }) : null,
+          data === undefined ? null : jsxs('div', {
+            className: 'dlm-panel',
+            children: [
+              jsx('p', { className: 'dlm-hint', children: `${t.files.projectPath}: ${data.archive}` }),
+              jsx('p', { className: 'dlm-hint', children: t.files.openHint }),
+              jsx(Chips, {
+                rows: [
+                  { text: data.project.exists ? `${t.files.asOf} ${data.project.asOf ?? '?'}` : t.files.none, tone: data.project.exists ? 'ok' : 'warn' },
+                  { text: `${t.files.pending}: ${data.pending.total}` },
+                  data.pending.badLines > 0 ? { text: `${t.files.badLines}: ${data.pending.badLines}`, tone: 'bad' } : null,
+                  data.lastMerge ? { text: `${t.files.lastMerge}: ${data.lastMerge.status}` } : null,
+                  data.lastFold ? { text: `${t.files.lastFold}: ${data.lastFold.status}` } : null,
+                ],
+              }),
+              (data.files ?? []).length === 0
+                ? jsx('p', { className: 'dlm-empty', children: t.files.empty })
+                : jsx('div', {
+                    className: 'dlm-list',
+                    children: data.files.map(row => jsx('button', {
+                      type: 'button',
+                      className: 'dlm-file',
+                      'data-active': row.name === dialog?.name,
+                      onClick: () => openFile(row.name),
+                      children: [
+                        jsx('span', { className: 'dlm-file-name', children: row.name }),
+                        jsx('span', {
+                          className: 'dlm-file-meta',
+                          children: `${row.chars ?? 0} ${t.files.chars}`
+                            + (row.kind === 'day' && row.segments !== undefined ? ` · ${row.segments} ${t.files.segments}` : '')
+                            + (row.modified ? ` · ${row.modified}` : ''),
+                        }),
+                      ],
+                    }, row.name)),
+                  }),
+            ],
+          }),
+          fileDialog,
+        ],
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // Profile tab
+    // -----------------------------------------------------------------------
+    function ProfileTab({ t }) {
+      const [state, reload] = useAsync(() => call('profile', {}), [])
+      const [text, setText] = React.useState(undefined)
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState(undefined)
+      const [problem, setProblem] = React.useState(undefined)
+
+      React.useEffect(() => {
+        if (state.status !== 'ready' || text !== undefined) return
+        const data = state.data ?? {}
+        setText(data.exists ? data.text : data.template ?? '')
+      }, [state, text])
+
+      if (state.status === 'loading') return jsx(Loading, { t })
+      if (state.status === 'failed') return jsx(Failure, { t, error: state.error, onRetry: reload })
+      const data = state.data ?? {}
+      if (text === undefined) return jsx(Loading, { t })
+      const dirty = text !== (data.exists ? data.text : data.template ?? '')
+      const maxChars = data.maxChars ?? 20000
+
+      async function save() {
+        setBusy(true)
+        setProblem(undefined)
+        setNotice(undefined)
+        try {
+          const saved = await call('saveProfile', { text })
+          setNotice(t.profile.saved)
+          setText(saved.text ?? text)
+          reload()
+        } catch (error) {
+          setProblem(String(error?.message ?? error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return jsxs('div', {
+        className: 'dlm-panel',
+        children: [
+          jsx('p', { className: 'dlm-hint', children: t.profile.intro }),
+          jsx(Chips, {
+            rows: [
+              { text: `${t.profile.path}: ${data.path}` },
+              { text: data.exists ? t.profile.exists : t.profile.missing, tone: data.exists ? 'ok' : 'warn' },
+              data.updatedAt ? { text: `${t.profile.updated}: ${data.updatedAt}` } : null,
+            ],
+          }),
+          jsx('textarea', {
+            className: 'dlm-textarea',
+            value: text,
+            spellCheck: false,
+            maxLength: maxChars,
+            onChange: event => {
+              setText(event.currentTarget.value)
+              setNotice(undefined)
+            },
+          }),
+          jsx('p', {
+            className: 'dlm-hint',
+            children: `${text.length} / ${maxChars} ${t.profile.chars}`
+              + (dirty ? ` · ${t.profile.unsaved}` : ''),
+          }),
+          problem === undefined ? null : jsx('p', { className: 'dlm-error', children: problem }),
+          notice === undefined ? null : jsx('p', { className: 'dlm-ok', children: notice }),
+          jsxs('div', {
+            className: 'dlm-row',
+            children: [
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                'data-variant': 'primary',
+                disabled: busy,
+                onClick: save,
+                children: t.profile.save,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy,
+                onClick: () => {
+                  setText(data.exists ? data.text : data.template ?? '')
+                  setProblem(undefined)
+                  setNotice(undefined)
+                },
+                children: t.profile.discard,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy,
+                onClick: reload,
+                children: t.profile.reload,
+              }),
+            ],
+          }),
+        ],
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // Model tab
+    // -----------------------------------------------------------------------
+    function ModelTab({ t }) {
+      const [state, reload] = useAsync(() => call('settings', {}), [])
+      const [providersState] = useAsync(() => call('providers', {}), [])
+      const [form, setForm] = React.useState(undefined)
+      const [models, setModels] = React.useState({ status: 'idle', rows: [], error: undefined })
+      const [customModels, setCustomModels] = React.useState({ status: 'idle', rows: [], error: undefined })
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState(undefined)
+      const [problem, setProblem] = React.useState(undefined)
+
+      React.useEffect(() => {
+        if (state.status !== 'ready' || form !== undefined) return
+        const model = state.data?.model ?? {}
+        setForm({
+          route: model.route === 'provider' || model.route === 'endpoint' ? model.route : 'none',
+          provider: model.provider ?? '',
+          model: model.model ?? '',
+          baseURL: model.baseURL ?? '',
+          apiKey: '',
+          apiKeyKind: model.apiKeyKind ?? 'none',
+          allowInsecureBaseURL: Boolean(model.allowInsecureBaseURL),
+          egressAcknowledged: Boolean(model.egressAcknowledged),
+        })
+      }, [state, form])
+
+      const providers = providersState.data?.providers ?? []
+
+      async function loadModels(provider) {
+        if (provider === '') {
+          setModels({ status: 'idle', rows: [], error: undefined })
+          return
+        }
+        setModels({ status: 'loading', rows: [], error: undefined })
+        try {
+          const data = await call('models', { provider })
+          setModels({ status: 'ready', rows: data.models ?? [], error: undefined })
+        } catch (error) {
+          setModels({ status: 'failed', rows: [], error: String(error?.message ?? error) })
+        }
+      }
+
+      React.useEffect(() => {
+        if (form?.route !== 'provider' || form.provider === '') return
+        void loadModels(form.provider)
+      }, [form?.route, form?.provider])
+
+      if (state.status === 'loading') return jsx(Loading, { t })
+      if (state.status === 'failed') return jsx(Failure, { t, error: state.error, onRetry: reload })
+      if (form === undefined) return jsx(Loading, { t })
+
+      const data = state.data ?? {}
+      const writable = data.writable !== false
+      const current = data.model ?? {}
+
+      function update(patch) {
+        setForm({ ...form, ...patch })
+        setNotice(undefined)
+        setProblem(undefined)
+      }
+
+      async function refreshCustom() {
+        setCustomModels({ status: 'loading', rows: [], error: undefined })
+        try {
+          const data = await call('customModels', {
+            baseURL: form.baseURL,
+            apiKey: form.apiKey,
+            allowInsecureBaseURL: form.allowInsecureBaseURL,
+          })
+          setCustomModels({ status: 'ready', rows: data.models ?? [], error: undefined })
+        } catch (error) {
+          setCustomModels({ status: 'failed', rows: [], error: String(error?.message ?? error) })
+        }
+      }
+
+      async function save() {
+        setBusy(true)
+        setProblem(undefined)
+        setNotice(undefined)
+        try {
+          await call('saveModel', {
+            route: form.route,
+            provider: form.provider,
+            model: form.model,
+            baseURL: form.baseURL,
+            apiKey: form.apiKey,
+            allowInsecureBaseURL: form.allowInsecureBaseURL,
+            egressAcknowledged: form.egressAcknowledged,
+          })
+          setNotice(t.model.saved)
+          forgetEndpoint()
+          reload()
+        } catch (error) {
+          setProblem(String(error?.message ?? error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const modelOptions = form.route === 'provider' ? models.rows : customModels.rows
+
+      return jsxs('div', {
+        className: 'dlm-panel',
+        children: [
+          jsx('p', { className: 'dlm-hint', children: t.model.intro }),
+          jsx(Chips, {
+            rows: [
+              { text: `${t.model.current}: ${current.label ?? t.model.notConfigured}` },
+              { text: current.ready ? t.model.ready : t.model.blocked, tone: current.ready ? 'ok' : 'warn' },
+              current.egressAcknowledged ? null : { text: t.model.egressMissing, tone: 'warn' },
+            ],
+          }),
+          !writable ? jsxs('div', {
+            className: 'dlm-card',
+            children: [
+              jsx('p', { className: 'dlm-error', children: t.model.writable }),
+              jsx('p', { className: 'dlm-hint', children: t.model.writableHint }),
+            ],
+          }) : null,
+          jsxs('div', {
+            className: 'dlm-field',
+            children: [
+              jsx('label', { className: 'dlm-label', children: t.model.route }),
+              jsx('select', {
+                className: 'dlm-select',
+                value: form.route,
+                disabled: !writable || busy,
+                onChange: event => update({ route: event.currentTarget.value }),
+                children: [
+                  jsx('option', { value: 'provider', children: t.model.dsh }),
+                  jsx('option', { value: 'endpoint', children: t.model.custom }),
+                  jsx('option', { value: 'none', children: t.model.none }),
+                ],
+              }),
+            ],
+          }),
+          form.route === 'provider' ? jsxs('div', {
+            className: 'dlm-card',
+            children: [
+              jsxs('div', {
+                className: 'dlm-field',
+                children: [
+                  jsx('label', { className: 'dlm-label', children: t.model.provider }),
+                  jsx('select', {
+                    className: 'dlm-select',
+                    value: form.provider,
+                    disabled: busy,
+                    onChange: event => update({ provider: event.currentTarget.value, model: '' }),
+                    children: [
+                      jsx('option', { value: '', children: '—' }),
+                      providers.map(row => jsx('option', { value: row.id, children: `${row.name} (${row.id})` }, row.id)),
+                    ],
+                  }),
+                  jsx('p', { className: 'dlm-hint', children: providersState.data?.problem ?? t.model.providerHint }),
+                ],
+              }),
+              jsxs('div', {
+                className: 'dlm-field',
+                children: [
+                  jsx('label', { className: 'dlm-label', children: t.model.model }),
+                  jsx('div', {
+                    className: 'dlm-row',
+                    children: [
+                      jsx('select', {
+                        className: 'dlm-select',
+                        value: form.model,
+                        disabled: busy || models.status === 'loading',
+                        onChange: event => update({ model: event.currentTarget.value }),
+                        children: [
+                          jsx('option', { value: '', children: '—' }),
+                          ...models.rows.map(row => jsx('option', { value: row.id, children: row.name !== row.id ? `${row.name} (${row.id})` : row.id }, row.id)),
+                        ],
+                      }),
+                      jsx('input', {
+                        className: 'dlm-input',
+                        type: 'text',
+                        value: form.model,
+                        disabled: busy,
+                        placeholder: t.model.modelHint,
+                        onChange: event => update({ model: event.currentTarget.value }),
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'dlm-button',
+                        disabled: busy || form.provider === '',
+                        onClick: () => loadModels(form.provider),
+                        children: t.model.refreshModels,
+                      }),
+                    ],
+                  }),
+                  models.status === 'loading' ? jsx('p', { className: 'dlm-hint', children: t.model.loadingModels }) : null,
+                  models.status === 'failed' ? jsx('p', { className: 'dlm-error', children: models.error }) : null,
+                  models.status === 'ready' && models.rows.length === 0 ? jsx('p', { className: 'dlm-hint', children: t.model.noModels }) : null,
+                ],
+              }),
+            ],
+          }) : null,
+          form.route === 'endpoint' ? jsxs('div', {
+            className: 'dlm-card',
+            children: [
+              jsxs('div', {
+                className: 'dlm-field',
+                children: [
+                  jsx('label', { className: 'dlm-label', children: t.model.baseURL }),
+                  jsx('input', {
+                    className: 'dlm-input',
+                    type: 'url',
+                    value: form.baseURL,
+                    disabled: busy,
+                    placeholder: 'https://host/v1',
+                    onChange: event => update({ baseURL: event.currentTarget.value }),
+                  }),
+                  jsx('p', { className: 'dlm-hint', children: t.model.baseURLHint }),
+                ],
+              }),
+              jsxs('div', {
+                className: 'dlm-field',
+                children: [
+                  jsx('label', { className: 'dlm-label', children: t.model.apiKeyRef }),
+                  jsx('input', {
+                    className: 'dlm-input',
+                    type: 'text',
+                    value: form.apiKey,
+                    disabled: busy,
+                    autoComplete: 'off',
+                    placeholder: form.apiKeyKind === 'stored'
+                      ? '已保存在 DSH 凭据；留空保持不变'
+                      : form.apiKeyKind === 'env'
+                        ? '环境变量已配置；留空保持不变，或填 $ENV_NAME'
+                        : '直接填密钥，或填 $ENV_NAME；留空表示无鉴权',
+                    onChange: event => update({ apiKey: event.currentTarget.value }),
+                  }),
+                  jsx('p', { className: 'dlm-hint', children: t.model.apiKeyHint }),
+                ],
+              }),
+              jsx('label', {
+                className: 'dlm-check',
+                children: [
+                  jsx('input', {
+                    type: 'checkbox',
+                    checked: form.allowInsecureBaseURL,
+                    disabled: busy,
+                    onChange: event => update({ allowInsecureBaseURL: event.currentTarget.checked }),
+                  }),
+                  jsx('span', { children: t.model.allowInsecure }),
+                ],
+              }),
+              jsxs('div', {
+                className: 'dlm-field',
+                children: [
+                  jsx('label', { className: 'dlm-label', children: t.model.model }),
+                  jsx('div', {
+                    className: 'dlm-row',
+                    children: [
+                      jsx('select', {
+                        className: 'dlm-select',
+                        value: form.model,
+                        disabled: busy,
+                        onChange: event => update({ model: event.currentTarget.value }),
+                        children: [
+                          jsx('option', { value: '', children: '—' }),
+                          ...customModels.rows.map(row => jsx('option', { value: row.id, children: row.name !== row.id ? `${row.name} (${row.id})` : row.id }, row.id)),
+                        ],
+                      }),
+                      jsx('input', {
+                        className: 'dlm-input',
+                        type: 'text',
+                        value: form.model,
+                        disabled: busy,
+                        placeholder: t.model.modelHint,
+                        onChange: event => update({ model: event.currentTarget.value }),
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'dlm-button',
+                        disabled: busy,
+                        onClick: refreshCustom,
+                        children: t.model.refreshCustom,
+                      }),
+                    ],
+                  }),
+                  customModels.status === 'loading' ? jsx('p', { className: 'dlm-hint', children: t.model.loadingModels }) : null,
+                  customModels.status === 'failed' ? jsx('p', { className: 'dlm-error', children: customModels.error }) : null,
+                  customModels.status === 'ready' && customModels.rows.length === 0
+                    ? jsx('p', { className: 'dlm-hint', children: t.model.noModels })
+                    : null,
+                ],
+              }),
+            ],
+          }) : null,
+          jsx('div', { className: 'dlm-divider' }),
+          jsx('label', {
+            className: 'dlm-check',
+            children: [
+              jsx('input', {
+                type: 'checkbox',
+                checked: form.egressAcknowledged,
+                disabled: !writable || busy || form.route === 'none',
+                onChange: event => update({ egressAcknowledged: event.currentTarget.checked }),
+              }),
+              jsx('span', { children: t.model.egress }),
+            ],
+          }),
+          jsx('p', { className: 'dlm-hint', children: t.model.egressWarning }),
+          problem === undefined ? null : jsx('p', { className: 'dlm-error', children: problem }),
+          notice === undefined ? null : jsx('p', { className: 'dlm-ok', children: notice }),
+          jsxs('div', {
+            className: 'dlm-row',
+            children: [
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                'data-variant': 'primary',
+                disabled: !writable || busy,
+                onClick: save,
+                children: t.model.save,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: !writable || busy,
+                onClick: () => {
+                  update({ route: 'none', egressAcknowledged: false })
+                  setNotice(undefined)
+                },
+                children: t.model.clear,
+              }),
+            ],
+          }),
+          modelOptions.length === 0 && form.route === 'endpoint' && customModels.status === 'idle'
+            ? jsx('p', { className: 'dlm-hint', children: t.model.noCustomModels })
+            : null,
+        ],
+      })
+    }
+
+    // -----------------------------------------------------------------------
+    // Section shell
+    // -----------------------------------------------------------------------
+    function SettingsSection({ locale: bound }) {
+      const [tab, setTab] = React.useState('files')
+      const [, bumpLocale] = React.useState(0)
+
+      React.useEffect(() => {
+        if (typeof ctxLocale?.subscribe !== 'function') return undefined
+        try {
+          return ctxLocale.subscribe(() => bumpLocale(n => n + 1))
+        } catch {
+          return undefined
+        }
+      }, [])
+
+      const t = pickCopy(bound)
+      const tabs = [
+        ['files', t.tabs.files, FilesTab],
+        ['profile', t.tabs.profile, ProfileTab],
+        ['model', t.tabs.model, ModelTab],
+      ]
+      const Active = tabs.find(row => row[0] === tab)?.[2] ?? FilesTab
+
+      return jsxs('section', {
+        className: 'dlm-section',
+        children: [
+          jsx('style', { children: CSS }),
+          jsx('h2', { className: 'dlm-title', children: t.title }),
+          jsx('p', { className: 'dlm-intro', children: t.intro }),
+          jsx('div', {
+            className: 'dlm-tabs',
+            role: 'tablist',
+            children: tabs.map(row => jsx('button', {
+              type: 'button',
+              role: 'tab',
+              className: 'dlm-tab',
+              'data-active': row[0] === tab,
+              'aria-selected': row[0] === tab,
+              onClick: () => setTab(row[0]),
+              children: row[1],
+            }, row[0])),
+          }),
+          jsx(Active, { t }),
+        ],
+      })
+    }
+
+    function MemoryIcon(props) {
+      const size = typeof props?.size === 'number' ? props.size : 16
+      return jsxs('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': 'true',
+        children: [
+          jsx('path', {
+            d: 'M4 2.5h6l2 2v9H4z',
+            stroke: 'currentColor',
+            strokeWidth: 1.2,
+            strokeLinejoin: 'round',
+          }),
+          jsx('path', { d: 'M6 6.5h4M6 9h4M6 11.5h2.5', stroke: 'currentColor', strokeWidth: 1.1, strokeLinecap: 'round' }),
+        ],
+      })
+    }
+
+    const plugin = {
+      inject: ['locale', 'slots'],
+      apply(ctx) {
+        const previous = localeRun.get(NS)
+        if (previous !== undefined) {
+          localeRun.delete(NS)
+          try {
+            previous()
+          } catch {
+            /* torn down already */
+          }
+        }
+        const disposeLocale = ctx.locale.register(NS, { zh, en })
+        localeRun.set(NS, disposeLocale)
+        ctx.effect(() => () => {
+          disposeLocale()
+          if (localeRun.get(NS) === disposeLocale) localeRun.delete(NS)
+        }, 'dsh-local-memory: locale')
+
+        ctxLocale = ctx.locale
+        const translate = ctx.locale.bind(NS)
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'local-memory',
+          order: 30,
+          label: () => translate('nav'),
+        }, SettingsSection))
+
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'local-memory',
+          order: 30,
+        }, MemoryIcon))
+      },
+    }
+
+    return plugin
+  },
+})

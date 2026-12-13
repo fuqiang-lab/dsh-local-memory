@@ -1,0 +1,49 @@
+# dsh-local-memory bundle layer.
+#
+# Inserts the Host plugin that keeps project memory under <project>/.agents/memory:
+#
+#   turn/end        → append the bounded turn record to .pending.jsonl (no model)
+#   「记住…」        → append an explicit record to .pending.jsonl
+#   agent/created   → create .agents/README.md + memory/, pin the session day/root
+#   idle/maxTurns   → merge pending turns into the day file, then fold finished days
+#   system prompt   → one pointer line to memory/project.md
+#   tools           → memory_read / memory_status
+#
+# The model is optional. Without `model`, or without `egressAcknowledged: true`,
+# the plugin journals only and never sends project text anywhere.
+#
+# Two routes (pick one):
+#   model:
+#     provider: deepseek
+#     model: deepseek-v4.1-flash
+#   model:
+#     baseURL: https://your-endpoint.example/v1
+#     apiKeyRef: YOUR_API_KEY_ENV_NAME
+#     model: your-model
+#
+# `egressAcknowledged` is the explicit consent that merges send the current
+# segment, pending turns, and the digest to that provider.
+- insert:
+    - id: memory-local
+      name: dsh-local-memory
+      config:
+        enabled: true
+        # null = config > DSH working directory > session header cwd > process cwd
+        projectRoot: null
+        journalEnabled: true
+        mergeEnabled: auto
+        # model: null keeps the archive journal-only.
+        model: null
+        # Set true only after accepting that merge sends project text to `model`.
+        egressAcknowledged: false
+        # A localhost or LAN http endpoint requires this explicit switch.
+        allowInsecureBaseURL: false
+        readPointer: true
+        # userProfilePath: null = $DSH_HOME/memory/user.md; the settings page edits it.
+        userProfilePath: null
+        skipSubagents: true
+        # export = keep the archive out of git; commit = explicit opt-in
+        gitMode: export
+        language: zh
+        idleMs: 300000
+        maxTurns: 8

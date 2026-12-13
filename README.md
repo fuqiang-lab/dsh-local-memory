@@ -1,0 +1,178 @@
+# dsh-local-memory
+
+DSH 项目记忆插件：在 `<project>/.agents/memory/` 留下零依赖可读的项目记忆——标准 Markdown + frontmatter，`cat` 就能读；崩溃最多丢“还没合并”，不丢已记录的轮次。
+
+按 [DESIGN-v2.md](DESIGN-v2.md) 实现。0.3.0 起包含**模型合并与 `project.md` 折叠**，以及一个设置页（记忆文件 / 用户画像 / 模型）；不配置模型时插件只 journal，不把任何项目文本发出去。
+
+## 工作方式
+
+```text
+DSH session events
+  turn/end ──────────────► journal（无模型、原子 append）
+  agent/created ─────────► 建目录/README、pin 会话、补合旧 pending
+  idle / maxTurns ───────► merge（模型，可取消）
+                              │
+                              ▼
+                    YYYY-MM-DD.md（# session 段，revision）
+                              │
+                    每日折叠（只折完整日，模型）
+                              ▼
+                         project.md（as_of）
+```
+
+- **journal 先落盘**：`turn/end` 只写 `.pending.jsonl`，不调用模型；合并失败、超时、取消都不会丢轮次。
+- **合并是 revision**：模型把“当前段 + 新轮次”改写成一段当前真相，就地取代旧结论，不是追加聊天流水。
+- **折叠只看完整日**：`project.md` 折入 `as_of` 之后的完整日文件；同一天晚到的会话不会被漏掉。
+- **人工编辑不被覆盖**：写段/写摘要前比较读到的版本；变了就报 `conflict`，保留 pending 与人的版本。
+
+## 已实现
+
+- **崩溃安全的轮次日志**：`O_APPEND` + `fsync`、按 id 幂等、短锁；锁忙时落 `.pending.emergency`，断尾自动分行；清账只清本次读到的 id。
+- **显式记忆**：以“记住/请记住/remember…”开头的用户消息立即入 journal；与同一轮的 turn 文本按 message id 去重。
+- **会话定位**：`agent/created` 创建 `.agents/README.md`、`memory/`、`.history/`、按 `gitMode` 生成 `.gitignore`；会话开始日/段标题/项目根 pin 进 `.state.json`。
+- **Markdown 文件引擎**：frontmatter 解析/改写、围栏感知的标题扫描、段查找/替换、重复一级标题报错、空 body、原子写、覆盖前快照、`.history` 剪枝、项目写锁（可重入）。
+- **模型两路**：`provider + model` 走 DSH `llm`；`baseURL + apiKeyRef + model` 直接 POST OpenAI 兼容接口。`https` 强制，localhost/内网 http 需显式开关；不跟随重定向；key 走 `ctx.credentials` 或环境变量，日志/状态不回显。
+- **合并**：按 `complete > partial > early` 去重；有界 prompt；输出白名单/长度/空回答校验，不合规重问一次；目标段 checksum 冲突检测；快照→写段→按 id 清账→折叠。
+- **折叠**：`as_of` + 哈希账本；只折完整日；单日按段分批 + `fold_cursor`；冷启动（无 `project.md`、无完整日）用当天段建 provisional 摘要，`as_of = 昨天`；已有旧日文件却缺 `project.md` 时报 `needs-rebuild`，不猜。
+- **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后 `stalled`；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
+- **读取**：system prompt 一行绝对路径指针；`memory_read` / `memory_status`。状态含 pending、`as_of`、上次 merge/fold、模型是否 ready、调用预算。
+- **设置页**：Settings 里的“项目记忆”页，三个标签：
+  - 记忆文件：按工作区列出 `project.md` / `YYYY-MM-DD.md`，点击条目在弹出窗口中查看正文；页面同时显示 `as_of`、pending、上次合并/折叠。工具栏和弹窗内都有 `A− / A+ / ↺` 字号按钮，字号在本地记住；
+  - 用户画像：编辑共享的 `user.md`（默认 `$DSH_HOME/memory/user.md`），模板、字符上限、原子保存；
+  - 模型：选择 DSH 已有 provider/model，或自定义 OpenAI 兼容接口；自定义接口可刷新 `/models` 列表后选择，保存后由 `configEditor` 写入 bundle 行并重启插件。
+- **成本/出口**：`dailyCallBudget` 每日调用上限；`egressAcknowledged` 未确认时完全不调模型；日志只写 session/day/状态/条数。
+
+## 存储布局
+
+```text
+<project>/.agents/
+  README.md                     # 给陌生 Agent 的指针；只写一次
+  memory/
+    project.md                  # 当前真相；as_of 表示摘要折到哪一天
+    YYYY-MM-DD.md               # 按会话开始日归档；每个 # sessionId 一段
+    .pending.jsonl              # 原始轮次；append-only；可删
+    .pending.lock               # journal 短锁
+    .pending.emergency          # 锁忙落点；通常不存在
+    .state.json                 # session 映射/folded 账本/用量/最近状态；可删
+    .lock                       # 项目写锁（合并/折叠用）
+    .history/                   # 覆盖前快照；可删
+    .gitignore                  # 由 gitMode 生成
+```
+
+默认 `gitMode=export`：`memory/.gitignore` 写成 `*` + `!.gitignore`，`git add -A` 不会带上记忆。
+
+## 读取
+
+系统提示会给出：
+
+```text
+项目记忆：<root>/.agents/memory/project.md（frontmatter 的 as_of 表示摘要折到哪一天）。
+接手、迁移或回答项目历史时，先读它；细节按日期读 <root>/.agents/memory/YYYY-MM-DD.md。
+```
+
+模型也可以调用：
+
+- `memory_read`：无参数 → `project.md`；没有时回退最新日文件；传 `2026-12-13.md` 读某天。有界（默认 60000 字符），不能读机器状态、不能越出 `memory/`。
+- `memory_status`：归档位置、`as_of`、日文件、pending、上次 merge/fold、模型与 egress 状态、调度计数。
+
+## 设置页
+
+Settings 中新增“项目记忆”入口（`settings.section`，id `local-memory`）：
+
+- **记忆文件**：工作区下拉（来自 DSH workspace registry），列出 `project.md` 与日文件；点击文件条目在弹出窗口中查看正文；工具栏和弹窗内提供 `A− / A+ / ↺` 字号按钮（10–24px，选择会保存在浏览器本地）；显示 `as_of`、pending、坏行、上次 merge/fold。不能读取 `.pending.jsonl`、`.state.json` 等机器状态。
+- **用户画像**：编辑 `user.md`。默认位置 `$DSH_HOME/memory/user.md`，可用 `userProfilePath` 改到别处；文件由用户拥有，插件不自动改写。首次打开显示模板，保存时原子替换，上限 20000 字符。
+- **模型**：
+  - “使用 DSH 已有模型”：provider 来自 `ctx.llm.listProviders()`，模型来自 `listModels(provider)`；
+  - “自定义接口”：填写 baseURL、API Key、模型；`刷新模型列表` 调用 `GET {baseURL}/models`，随后可下拉选择或手填；
+  - 保存前必须勾选 egress 确认；保存通过 `configEditor.edit` 写回 bundle 行，插件会重启以应用新配置（设置页会自动重新发现路由）。
+  - API Key 可以直接填密钥，也可以填 `$ENV_NAME` 使用环境变量。直接填的密钥保存到 DSH credentials（引用名 `DSH_MEMORY_LOCAL_ENDPOINT_KEY`），密钥本身不写入插件配置或页面。
+
+页面与 Host 通过同源 loopback 路由通信：固定 discovery 路径返回本次激活的 token 路径；每个请求校验 loopback Host/Origin。修改配置导致插件重启时，页面会自动重新发现路径并重试。
+
+## 配置模型
+
+不配置模型时只 journal。两种路由任选一种（`cordis.patch.yml` 的 `config` 或设置页）：
+
+```yaml
+model:
+  provider: deepseek
+  model: deepseek-v4.1-flash
+```
+
+```yaml
+model:
+  baseURL: https://your-endpoint.example/v1
+  apiKeyRef: YOUR_API_KEY_ENV_NAME
+  model: your-model
+```
+
+还必须显式确认数据出口：
+
+```yaml
+egressAcknowledged: true
+```
+
+设置后，每次合并会把“当前段 + pending 轮次 + 项目摘要”发送给该 provider。localhost 或内网地址的 http endpoint 还需 `allowInsecureBaseURL: true`（例如 `http://192.168.0.86:8888/v1`；公网 http 仍会被拒绝）。修改 bundle 行的配置后需要重新安装/重载该 bundle，并重启 Host 才会生效。
+
+## 配置
+
+| Key | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 总开关 |
+| `projectRoot` | `null` | 覆盖项目根；null 时按 `workingDirectory` → `session.header.cwd` → `process.cwd()` |
+| `journalEnabled` | `true` | 是否记录轮次（与模型无关） |
+| `mergeEnabled` | `'auto'` | `false` 关闭合并；`auto` 有模型且确认 egress 才合并 |
+| `model` | `null` | `{provider, model}` 或 `{baseURL, apiKeyRef, model}`；设置页可直接填密钥，Host 存到 DSH 凭据并写入 `apiKeyRef` |
+| `egressAcknowledged` | `false` | 是否确认会把项目文本发给模型 |
+| `allowInsecureBaseURL` | `false` | 允许 localhost/内网地址的 http endpoint |
+| `idleMs` | `300000` | 空闲合并去抖 |
+| `maxTurns` | `8` | 轮次上限，强制合并 |
+| `maxTokens` | `16000` | 单次输出预算 |
+| `timeoutMs` | `180000` | 单次模型调用预算，超时 abort |
+| `dailyCallBudget` | `50` | 每日模型调用上限 |
+| `catchUpLimit` | `3` | 启动补合会话数 |
+| `readPointer` | `true` | 是否注入 system prompt 指针 |
+| `userProfilePath` | `null` | `user.md` 路径；null 时用 `$DSH_HOME/memory/user.md` |
+| `skipSubagents` | `true` | 跳过子 Agent |
+| `gitMode` | `'export'` | `export` 不提交；`commit` 需同时 `acceptSecretsInGit: true` |
+| `language` | `'zh'` | `zh` / `en`，只影响指针与提示文案 |
+| `historyKeep` | `10` | `.history` 全局保留文件数 |
+| `maxTurnChars` | `4000` | 单条 pending 文本上限 |
+| `maxSegmentChars` | `6000` | 模型输出段上限 |
+| `maxProjectChars` | `6000` | `project.md` body 上限 |
+| `maxPromptChars` | `24000` | 单次模型输入上限 |
+| `maxDayChars` | `262144` | 日文件上限 |
+| `maxReadChars` | `60000` | `memory_read` 单次返回上限 |
+
+完整默认值见 `src/config.js`。
+
+## 隐私与版本库
+
+- 默认**不脱敏**；归档可能含路径、内网地址、凭据原文。文件 0600、目录 0700（POSIX；Windows 尽力而为）。
+- 未设 `egressAcknowledged: true` 时没有数据出口；确认后每次合并都会发送当前段、pending 与摘要。
+- `baseURL` 路线不跟随重定向；key 只通过 `ctx.credentials`/环境变量解析，不写入归档或日志。
+- 日志只写 session/day/条数/状态/错误码，不写正文。
+
+## 测试
+
+```sh
+node --test "test/*.test.mjs"
+```
+
+112 个用例覆盖：文件格式/段替换/围栏/重复标题、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
+
+## 已知限制
+
+- `merge/rebuild/doctor/export/purge` CLI 尚未提供；`needs-rebuild` 需要后续显式重建命令。
+- 日文件超过 `MAX_DAY_CHARS` 时合并报 `day-full`，保留 pending。
+- `agent/turn-stopping` 提前 journal、脱敏 `warn/block`、`.history purge` 尚未实现。
+- 摘要折叠的段分批已实现；单段超长会截断并标 `fold-truncated`，不静默丢失整段。
+- 删除 `.state.json` 时会从现有日文件重建“已折”账本，不会触发全量重折；但删除后丢失 `as_of` 之外的诊断信息。
+
+## 安装
+
+```text
+Plugins > Add plugin > 选择本目录
+```
+
+或在 DSH 会话中让 Agent 用 `plugin_manager` 安装本目录。安装/升级后需要重载或重启 Host 才会加载新的模块代际；新会话开始后才会捕获 `turn/end`。

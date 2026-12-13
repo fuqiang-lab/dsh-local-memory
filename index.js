@@ -1,0 +1,536 @@
+/**
+ * dsh-local-memory — Host plugin.
+ *
+ *   turn/end      → append the bounded turn record to `.pending.jsonl` (no model)
+ *   记住…         → append an explicit record to the same journal
+ *   agent/created → create `.agents/README.md` + `memory/`, pin session day/root
+ *   idle/maxTurns → merge pending turns into the session segment, then fold days
+ *   system prompt → one pointer line to `memory/project.md`
+ *   tools         → `memory_read` and `memory_status`
+ *
+ * Journaling never waits for a model; merging is scheduled after the turn and
+ * every failure keeps the pending records. Without a configured model (or
+ * without an explicit egress acknowledgement) the plugin stays journal-only.
+ *
+ * Every hook is best-effort: a full disk, a locked journal, or an unusable
+ * archive must never fail a turn or block agent creation.
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { appendPending, clearPending, pendingId, readPending, recoverEmergency } from './src/pending.js'
+import { buildExplicitRecord, buildPartialRecord, buildTurnRecords } from './src/capture.js'
+import { resolveConfig } from './src/config.js'
+import { ensureLayout, archivePaths, resolveProjectRoot } from './src/paths.js'
+import { readMemory, memoryStatus } from './src/reader.js'
+import { noteJournal, pinSession, readState } from './src/state.js'
+import { sessionHeading } from './src/headings.js'
+import { importFromInstall } from './src/install.js'
+import { createMergeScheduler } from './src/scheduler.js'
+import { createModelCaller } from './src/model.js'
+import { createHostApi } from './src/settings-api.js'
+import { registerSettingsRoute } from './src/settings-route.js'
+import { buildMemoryTools } from './src/tools.js'
+import { sessionStartDay } from './src/time.js'
+
+export const name = 'dsh-local-memory'
+
+/** Services read through the plugin context. `tools` is where the read tools register. */
+export const inject = ['systemPrompt', 'tools']
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error ?? 'unknown error')
+}
+
+function isSubagent(session) {
+  return session?.header?.origin === 'subagent'
+}
+
+/**
+ * Build the runtime once, then let `apply` connect it to Cordis.
+ *
+ * Exported so tests can drive real turn capture with a fake context and session,
+ * without installing the bundle.
+ */
+export function createRuntime({
+  ctx,
+  config,
+  logger = console,
+  now = () => new Date(),
+  caller = createModelCaller({ config, ctx }),
+}) {
+  const pinned = new Map()
+  const warned = new Set()
+  const recovered = new Set()
+  let disposed = false
+  const scheduler = createMergeScheduler({ config, caller, logger, now })
+
+  const warnOnce = (code, message, error) => {
+    if (warned.has(code)) return
+    warned.add(code)
+    const suffix = error === undefined ? '' : `: ${errorMessage(error)}`
+    logger.warn?.(`memory-local: ${message}${suffix}`)
+  }
+
+  const rootForSession = session => {
+    if (session === undefined || session === null) return process.cwd()
+    const id = String(session.id)
+    const existing = pinned.get(id)
+    if (existing !== undefined) return existing
+    const root = resolveProjectRoot({ config, session, ctx })
+    pinned.set(id, root)
+    return root
+  }
+
+  /**
+   * The archive a session writes to: layout, README, and the pinned day/heading.
+   *
+   * The root is computed once per session; if the session's working directory
+   * later moves, the warning is diagnostic only and the archive stays put.
+   */
+  const ensureArchive = (session, moment = now()) => {
+    const id = String(session.id)
+    const resolved = resolveProjectRoot({ config, session, ctx })
+    let root = pinned.get(id)
+    if (root === undefined) {
+      root = resolved
+      pinned.set(id, root)
+    } else if (root !== resolved) {
+      warnOnce(
+        `moved:${id}`,
+        `session ${id} changed its working directory to ${resolved}; keeping the archive at ${root}`,
+      )
+    }
+
+    const paths = archivePaths(root)
+    ensureLayout(paths, { gitMode: config.gitMode })
+
+    const state = readState(paths)
+    const stored = state.sessions[id]
+    // The day and heading are pinned once; a resumed session keeps its original
+    // archive day even when it crosses midnight.
+    const day = typeof stored?.start_day === 'string' && stored.start_day.length > 0
+      ? stored.start_day
+      : sessionStartDay(session, moment)
+    let heading
+    if (stored?.heading !== undefined && typeof stored.heading === 'string' && stored.heading.length > 0) {
+      heading = stored.heading
+    } else {
+      heading = sessionHeading(id)
+      pinSession(paths, { sessionId: id, day, heading, projectRoot: root, now: moment })
+    }
+
+    if (!recovered.has(root)) {
+      try {
+        const result = recoverEmergency(paths, { timeoutMs: config.pendingLockMs })
+        if (result.recovered > 0) {
+          logger.info?.(`memory-local: recovered ${result.recovered} journalled turn(s) from the emergency file`)
+        }
+        // A busy lock is not a permanent answer; try again on the next turn.
+        if (result.status !== 'lock-busy' && result.status !== 'busy') recovered.add(root)
+      } catch (error) {
+        warnOnce(`recover:${root}`, 'emergency journal recovery failed', error)
+        recovered.add(root)
+      }
+    }
+    return { id, root, paths, day, heading }
+  }
+
+  /** Deferred complete-capture jobs, so dispose can drop them. */
+  const completionTimers = new Set()
+
+  /**
+   * Rebuild a turn off the event-loop critical path after a partial record.
+   *
+   * The placeholder keeps the turn visible and mergeable; this job adds the real
+   * text and then removes only that placeholder. A failed job leaves the
+   * placeholder in place, which is visible to doctor and merge.
+   */
+  const scheduleCompletion = (session, event, archive, partialId) => {
+    const timer = setTimeout(() => {
+      completionTimers.delete(timer)
+      if (disposed) return
+      try {
+        const built = buildTurnRecords({ session, event, day: archive.day, config, now: now() })
+        const result = appendPending(archive.paths, built.records, { timeoutMs: config.pendingLockMs })
+        if (result.status === 'appended' || result.status === 'duplicate') {
+          clearPending(archive.paths, [partialId], { timeoutMs: config.pendingLockMs })
+        }
+        logger.info?.(`memory-local: completed a deferred turn capture (${result.status})`)
+      } catch (error) {
+        warnOnce('capture-deferred', 'deferred turn capture failed; the placeholder remains', error)
+      }
+    }, 0)
+    timer.unref?.()
+    completionTimers.add(timer)
+  }
+
+  /** Journal one `turn/end`. Synchronous by design; never calls a model. */
+  const journalTurn = (session, event) => {
+    if (disposed || !config.enabled || !config.journalEnabled) return { status: 'skipped' }
+    if (config.skipSubagents && isSubagent(session)) return { status: 'skipped-subagent' }
+    // The 500 ms budget covers the whole handler, including layout and state.
+    const started = Date.now()
+    let archive
+    try {
+      archive = ensureArchive(session)
+    } catch (error) {
+      warnOnce('archive-init', 'could not prepare the project archive', error)
+      return { status: 'error', error: errorMessage(error) }
+    }
+
+    let built
+    let partialId
+    try {
+      built = buildTurnRecords({ session, event, day: archive.day, config, now: now() })
+    } catch (error) {
+      warnOnce('capture', 'turn capture failed; journaling a placeholder', error)
+      built = { records: [buildPartialRecord({ session, event, day: archive.day, now: now() })], chars: 0 }
+      partialId = built.records[0].id
+    }
+    if (partialId === undefined && Date.now() - started > 450) {
+      // The turn budget is a contract: record a placeholder now, finish the real
+      // capture asynchronously instead of losing the turn's text.
+      built = { records: [buildPartialRecord({ session, event, day: archive.day, now: now() })], chars: 0 }
+      partialId = built.records[0].id
+    }
+
+    try {
+      const result = appendPending(archive.paths, built.records, { timeoutMs: config.pendingLockMs })
+      const count = result.appended ?? 0
+      if (result.status === 'emergency') {
+        warnOnce('journal-lock', 'journal lock stayed busy; wrote turns to .pending.emergency')
+      }
+      if (partialId !== undefined && result.status !== 'error') {
+        scheduleCompletion(session, event, archive, partialId)
+      }
+      try {
+        noteJournal(archive.paths, {
+          sessionId: archive.id,
+          day: archive.day,
+          heading: archive.heading,
+          turns: count,
+          status: result.status,
+          now: now(),
+        })
+      } catch (error) {
+        warnOnce('state', 'could not update memory state', error)
+      }
+      logger.info?.(
+        `memory-local: journalled ${count} record(s) for session ${archive.id} day ${archive.day} (${result.status})`,
+      )
+      if (caller.ready && count > 0 && (result.status === 'appended' || result.status === 'emergency')) {
+        scheduler.schedule({
+          projectRoot: archive.root,
+          sessionId: archive.id,
+          day: archive.day,
+          heading: archive.heading,
+        })
+      }
+      return {
+        status: partialId === undefined ? result.status : 'deferred',
+        appended: count,
+        root: archive.root,
+        day: archive.day,
+        heading: archive.heading,
+      }
+    } catch (error) {
+      warnOnce('journal', 'journal append failed; the turn was not saved', error)
+      return { status: 'error', error: errorMessage(error), root: archive.root, day: archive.day }
+    }
+  }
+
+  /** Journal one explicit "记住…" message, independently of the turn that owns it. */
+  const journalExplicit = (session, event) => {
+    if (disposed || !config.enabled || !config.journalEnabled) return { status: 'skipped' }
+    if (config.skipSubagents && isSubagent(session)) return { status: 'skipped-subagent' }
+    let record
+    try {
+      record = buildExplicitRecord({ session, event, day: sessionStartDay(session, now()), config, now: now() })
+    } catch (error) {
+      warnOnce('explicit', 'explicit memory capture failed', error)
+      return { status: 'error' }
+    }
+    if (record === undefined) return { status: 'ignored' }
+
+    let archive
+    try {
+      archive = ensureArchive(session)
+    } catch (error) {
+      warnOnce('archive-init', 'could not prepare the project archive', error)
+      return { status: 'error', error: errorMessage(error) }
+    }
+
+    try {
+      const result = appendPending(archive.paths, [record], { timeoutMs: config.pendingLockMs })
+      logger.info?.(`memory-local: captured an explicit memory for session ${archive.id} (${result.status})`)
+      if (caller.ready && result.appended > 0) {
+        scheduler.schedule({
+          projectRoot: archive.root,
+          sessionId: archive.id,
+          day: archive.day,
+          heading: archive.heading,
+        })
+      }
+      return { status: result.status, root: archive.root, day: archive.day, heading: archive.heading }
+    } catch (error) {
+      warnOnce('explicit-write', 'explicit memory write failed', error)
+      return { status: 'error', error: errorMessage(error) }
+    }
+  }
+
+  /** `session/event` entry point. Kept synchronous; callers never await it. */
+  const onSessionEvent = (session, event) => {
+    if (disposed || session === undefined || session === null || event === undefined) return { status: 'ignored' }
+    if (event.type === 'turn/end') return journalTurn(session, event)
+    if (event.type === 'user/message') return journalExplicit(session, event)
+    return { status: 'ignored' }
+  }
+
+  /** `agent/created` entry point: prepare the layout, then merge leftovers off-path. */
+  const onAgentCreated = ({ agent, source }) => {
+    if (disposed || !config.enabled) return { status: 'skipped' }
+    const session = agent?.session
+    if (session === undefined || session === null) return { status: 'ignored' }
+    if (config.skipSubagents && isSubagent(session)) return { status: 'skipped-subagent' }
+    try {
+      const archive = ensureArchive(session)
+      if (caller.ready) {
+        void scheduler.catchUp({
+          projectRoot: archive.root,
+          currentSessionId: archive.id,
+          source,
+        }).catch(error => {
+          warnOnce('catch-up', 'catch-up merge failed', error)
+        })
+      }
+      return { status: 'ready', root: archive.root, day: archive.day, merge: caller.ready }
+    } catch (error) {
+      warnOnce('archive-init', 'could not prepare the project archive', error)
+      return { status: 'error', error: errorMessage(error) }
+    }
+  }
+
+  /** The system-prompt pointer, resolved per agent because roots differ per project. */
+  const pointerForSession = session => {
+    if (!config.readPointer || session === undefined || session === null) return ''
+    const root = rootForSession(session)
+    const paths = archivePaths(root)
+    if (!fs.existsSync(paths.memoryDir)) return ''
+    if (config.language === 'en') {
+      return [
+        `Project memory: ${paths.projectFile} (frontmatter as_of says which day the digest covers).`,
+        `When taking over, migrating, or answering project history, read it first; read details by date from ${path.join(paths.memoryDir, 'YYYY-MM-DD.md')}.`,
+      ].join('\n')
+    }
+    return [
+      `项目记忆：${paths.projectFile}（frontmatter 的 as_of 表示摘要折到哪一天）。`,
+      `接手、迁移或回答项目历史时，先读它；细节按日期读 ${path.join(paths.memoryDir, 'YYYY-MM-DD.md')}。`,
+    ].join('\n')
+  }
+
+  const readForAgent = (agent, args = {}) => {
+    const session = agent?.session
+    if (session === undefined || session === null) throw new Error('memory_read requires an agent session')
+    return readMemory({
+      projectRoot: rootForSession(session),
+      relPath: args.path,
+      maxChars: config.maxReadChars,
+    })
+  }
+
+  const modelInfo = () => ({
+    configured: caller?.selection?.route !== undefined,
+    label: caller?.label ?? 'not configured',
+    ready: caller?.ready === true,
+    blockedReason: caller?.blockedReason ?? (caller?.ready ? undefined : 'model-not-configured'),
+    mergeEnabled: config.mergeEnabled,
+    egressAcknowledged: config.egressAcknowledged === true,
+  })
+
+  const statusForAgent = agent => {
+    const session = agent?.session
+    if (session === undefined || session === null) throw new Error('memory_status requires an agent session')
+    return memoryStatus({
+      projectRoot: rootForSession(session),
+      config,
+      model: modelInfo(),
+      scheduler: scheduler.status(),
+    })
+  }
+
+  return {
+    config,
+    caller,
+    scheduler,
+    ensureArchive,
+    journalTurn,
+    journalExplicit,
+    onSessionEvent,
+    onAgentCreated,
+    pointerForSession,
+    readForAgent,
+    statusForAgent,
+    mergeNow: ({ session, day, heading }) => scheduler.runNow({
+      projectRoot: rootForSession(session),
+      sessionId: session.id,
+      day,
+      heading,
+    }),
+    /** Count of journalled records; the status surface reports the same facts from disk. */
+    pendingCount: session => readPending(archivePaths(rootForSession(session))).records.length,
+    pendingId,
+    dispose() {
+      disposed = true
+      for (const timer of completionTimers) clearTimeout(timer)
+      completionTimers.clear()
+      scheduler.dispose()
+    },
+  }
+}
+
+/**
+ * Cordis plugin entry.
+ *
+ * @param {object} ctx Cordis context
+ * @param {object} rawConfig the bundle row's config
+ */
+export function apply(ctx, rawConfig) {
+  const logger = ctx.logger ?? console
+  const { config, warnings } = resolveConfig(rawConfig)
+  for (const warning of warnings) logger.warn?.(`memory-local: ${warning}`)
+  if (!config.enabled) {
+    logger.info?.('memory-local: disabled by config')
+    return
+  }
+
+  const runtime = createRuntime({ ctx, config, logger })
+  const disposers = []
+
+  let settingsEntry
+  try {
+    settingsEntry = ctx.fiber?.entry
+  } catch {
+    settingsEntry = undefined
+  }
+
+  // The settings page's Host channel. Optional: a headless composition has no
+  // web server, and the plugin still journals and merges without a page.
+  const settingsApi = createHostApi({
+    ctx,
+    config,
+    entry: settingsEntry,
+    logger,
+  })
+  // Register on a child context that waits for `webServer`. On a cold boot the
+  // memory plugin can activate before the web server's fiber is ACTIVE; calling
+  // `ctx.get('webServer')` here would then return undefined and the settings
+  // route would never exist for that process.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], child => {
+      child.effect?.(
+        () => registerSettingsRoute({ ctx: child, handlers: settingsApi, logger }),
+        'dsh-local-memory: settings route',
+      )
+    })
+  } else {
+    ctx.effect?.(() => registerSettingsRoute({ ctx, handlers: settingsApi, logger }), 'dsh-local-memory: settings route')
+  }
+
+  const addListener = (event, handler) => {
+    try {
+      const dispose = ctx.on(event, handler)
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (error) {
+      logger.warn?.(`memory-local: could not listen for ${event}: ${errorMessage(error)}`)
+    }
+  }
+
+  addListener('agent/created', payload => {
+    try {
+      runtime.onAgentCreated(payload)
+    } catch (error) {
+      logger.warn?.(`memory-local: agent/created hook failed: ${errorMessage(error)}`)
+    }
+  })
+
+  addListener('session/event', (session, event) => {
+    try {
+      runtime.onSessionEvent(session, event)
+    } catch (error) {
+      logger.warn?.(`memory-local: session/event hook failed: ${errorMessage(error)}`)
+    }
+  })
+
+  // The pointer is a prompt section, not an injected message: it costs no turn
+  // history and no dedupe bookkeeping. It resolves its project per assembly
+  // because one Host can serve sessions in several projects.
+  if (typeof ctx.systemPrompt?.section === 'function') {
+    try {
+      const dispose = ctx.systemPrompt.section({
+        name: 'memory-local:pointer',
+        order: 700,
+        interpolate: false,
+        text: context => runtime.pointerForSession(context?.agent?.session),
+      })
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (error) {
+      logger.warn?.(`memory-local: pointer section unavailable: ${errorMessage(error)}`)
+    }
+  }
+
+  // The read tools are resolved from the running installation. A composition
+  // without that package still journals; only the model-facing tools go away.
+  ctx.effect?.(() => {
+    let cancelled = false
+    const toolDisposers = []
+    void importFromInstall('@deepseek-ai/dsh-tools')
+      .then(({ defineTool }) => {
+        if (cancelled) return
+        const definitions = buildMemoryTools({
+          defineTool,
+          readForAgent: (agent, args) => runtime.readForAgent(agent, args),
+          statusForAgent: agent => runtime.statusForAgent(agent),
+        })
+        for (const definition of definitions) {
+          if (cancelled) return
+          try {
+            toolDisposers.push(ctx.tools.register(definition))
+          } catch (error) {
+            logger.warn?.(`memory-local: could not register ${definition?.name}: ${errorMessage(error)}`)
+          }
+        }
+      })
+      .catch(error => {
+        logger.warn?.(`memory-local: read tools unavailable: ${errorMessage(error)}`)
+      })
+    return () => {
+      cancelled = true
+      for (const dispose of toolDisposers) {
+        try {
+          dispose()
+        } catch {
+          // Teardown: nothing left to protect.
+        }
+      }
+    }
+  }, 'dsh-local-memory: read tools')
+
+  ctx.effect?.(() => {
+    logger.info?.(
+      `memory-local: project memory enabled (${config.gitMode} transport, pointer ${config.readPointer ? 'on' : 'off'}, `
+      + `merge ${runtime.caller.ready ? `ready via ${runtime.caller.label}` : `off: ${runtime.caller.blockedReason}`})`,
+    )
+    return () => {
+      runtime.dispose()
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch {
+          // Teardown.
+        }
+      }
+    }
+  }, 'dsh-local-memory: hook lifetime')
+}

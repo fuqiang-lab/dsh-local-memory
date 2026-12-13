@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "本地项目记忆",
+    "description": "把项目记忆以纯 Markdown 保存在 .agents/memory，可用模型合并轮次，并提供设置页查看记忆文件、编辑用户画像、选择模型。",
+    "detail": "docs/DETAIL.md"
+  }
+}
