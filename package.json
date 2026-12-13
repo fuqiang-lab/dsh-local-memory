@@ -1,11 +1,22 @@
 {
   "name": "dsh-local-memory",
   "version": "0.3.0",
-  "private": true,
   "description": "DeepSeek Harness bundle: zero-dependency project memory in .agents/memory with a settings page for memory files, the user profile, and model selection.",
   "license": "MIT",
   "type": "module",
   "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fuqiang-lab/dsh-local-memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fuqiang-lab/dsh-local-memory/issues"
+  },
+  "homepage": "https://github.com/fuqiang-lab/dsh-local-memory#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
