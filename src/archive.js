@@ -278,8 +278,10 @@ export function archiveOverview(paths) {
   return {
     project: {
       exists: project.exists,
-      asOf: project.asOf,
-      modified: project.modified,
+      // `memory_status` is a tool result: an `undefined` field cannot survive a
+      // JSON round trip, and the harness rejects such a value as invalid output.
+      asOf: project.asOf ?? null,
+      modified: project.modified ?? null,
       chars: project.chars,
     },
     days,
