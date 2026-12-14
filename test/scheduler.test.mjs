@@ -218,8 +218,8 @@ test('a landed fold summarizes the project into the global database', async () =
     assert.match(row.summary, /合并完成/)
     assert.equal(runtime.store.readDigest().projectCount, 1)
 
-    // Injection is off by default: the digest exists but stays out of the prompt.
-    assert.equal(runtime.globalPromptText(), '')
+    // Injection is off by default: the digest exists but no reminder is produced.
+    assert.equal(runtime.globalReminder(agent), undefined)
     const status = runtime.globalStatus()
     assert.equal(status.available, true)
     assert.equal(status.inject, false)
@@ -230,16 +230,19 @@ test('a landed fold summarizes the project into the global database', async () =
   }
 })
 
-test('the digest reaches the system prompt only when injection is enabled', async () => {
+test('the digest becomes a reminder only when injection is enabled', async () => {
   const { runtime, session, agent, cleanup } = fixture({ overrides: { injectGlobalSummary: true } })
   try {
     runtime.onAgentCreated({ agent, source: 'startup' })
     runtime.onSessionEvent(session, turnEvents(1)[2])
     await wait(300)
-    const text = runtime.globalPromptText()
-    assert.match(text, /全局记忆/)
-    assert.match(text, /最近 1 个项目/)
-    assert.match(text, /合并完成/)
+    const reminder = runtime.globalReminder(agent)
+    assert.match(reminder.text, /全局记忆/)
+    assert.match(reminder.text, /最近 1 个项目/)
+    assert.match(reminder.text, /合并完成/)
+    // One reminder per session per digest version: the next step gets nothing.
+    await runtime.preStep({ agent }, async () => ({ kind: 'continue', messages: [] }), async () => message => message)
+    assert.equal(runtime.globalReminder(agent), undefined)
   } finally {
     runtime.dispose()
     cleanup()

@@ -24,6 +24,7 @@ import { buildExplicitRecord, buildPartialRecord, buildTurnRecords } from './src
 import { resolveConfig } from './src/config.js'
 import { createGlobalStore, resolveGlobalDbPath } from './src/global-store.js'
 import { describeDigest, refreshGlobalMemory, rebuildGlobalDigest } from './src/global-summary.js'
+import { createGlobalReminderMessage } from './src/reminder.js'
 import { ensureLayout, archivePaths, resolveProjectRoot } from './src/paths.js'
 import { readMemory, memoryStatus } from './src/reader.js'
 import { noteJournal, pinSession, readState } from './src/state.js'
@@ -376,21 +377,79 @@ export function createRuntime({
   }
 
   /**
-   * The global digest text a session may see, or '' when injection is off.
+   * Digests already delivered, keyed by session.
    *
-   * Read per prompt assembly: a digest refreshed by a background fold becomes
-   * visible without a restart, and a disabled switch costs one boolean check.
-   * A missing file short-circuits too: assembling a prompt must not create it.
+   * A digest changes rarely, so one reminder per session per digest version is
+   * enough: the message stays in history and re-sending it every step would only
+   * add tokens. Bounded because one Host serves many sessions.
    */
-  const globalPromptText = () => {
-    if (config.injectGlobalSummary !== true || config.globalMemoryEnabled === false) return ''
-    if (store.exists !== true) return ''
+  const injectedGlobal = new Map()
+  const MAX_INJECTED = 500
+
+  const digestSignature = digest => (digest === undefined
+    ? ''
+    : `${digest.updatedAt}|${digest.chars}|${digest.projectCount}`)
+
+  /**
+   * The reminder body a session should receive now, or undefined.
+   *
+   * Read at step time, not at assembly time: a digest refreshed by a background
+   * fold becomes visible without a restart, and a missing file short-circuits so
+   * that assembling a request never creates the database.
+   */
+  const globalReminder = agent => {
+    if (config.injectGlobalSummary !== true || config.globalMemoryEnabled === false) return undefined
+    if (store.exists !== true) return undefined
+    let digest
     try {
-      return describeDigest({ digest: store.readDigest(), language: config.language })
+      digest = store.readDigest()
     } catch (error) {
       warnOnce('global-read', 'could not read the global memory digest', error)
-      return ''
+      return undefined
     }
+    const signature = digestSignature(digest)
+    if (signature === '') return undefined
+    const sessionId = agent?.session?.id === undefined ? '' : String(agent.session.id)
+    if (sessionId !== '' && injectedGlobal.get(sessionId) === signature) return undefined
+    const text = describeDigest({ digest, language: config.language })
+    if (text.trim() === '') return undefined
+    return { text, signature, sessionId }
+  }
+
+  const noteGlobalInjected = ({ sessionId, signature }) => {
+    if (sessionId === '' || signature === '') return
+    injectedGlobal.set(sessionId, signature)
+    while (injectedGlobal.size > MAX_INJECTED) {
+      const oldest = injectedGlobal.keys().next().value
+      injectedGlobal.delete(oldest)
+    }
+  }
+
+  /**
+   * `agent/pre-step` middleware: put the digest in front of the user's message.
+   *
+   * The batch returned by the chain becomes this step's new messages, so
+   * prepending lands the reminder after the system prompt and before the user's
+   * own text. A reject decision and an aborted step are left untouched.
+   */
+  const preStep = async (payload, next, resolveCreateUserMessage) => {
+    const decision = await next()
+    if (decision === null || decision === undefined || decision.kind === 'reject') return decision
+    if (payload?.signal?.aborted === true) return decision
+    const reminder = globalReminder(payload?.agent)
+    if (reminder === undefined) return decision
+    let createUserMessage
+    try {
+      createUserMessage = await resolveCreateUserMessage()
+    } catch (error) {
+      warnOnce('global-llm', 'could not reach dsh-llm to build the global memory reminder', error)
+      return decision
+    }
+    const message = createGlobalReminderMessage({ createUserMessage, text: reminder.text })
+    if (message === undefined) return decision
+    noteGlobalInjected(reminder)
+    const messages = Array.isArray(decision.messages) ? decision.messages : []
+    return { ...decision, messages: [message, ...messages] }
   }
 
   /** What `memory_status` reports about the shared database; never creates it. */
@@ -465,8 +524,9 @@ export function createRuntime({
     onSessionEvent,
     onAgentCreated,
     pointerForSession,
-    globalPromptText,
+    globalReminder,
     globalStatus,
+    preStep,
     refreshGlobal,
     rebuildGlobalDigest: ({ session, force = false, digestOnly = false } = {}) => (digestOnly
       ? rebuildGlobalDigest({ config, caller, store, now, logger, force })
@@ -486,6 +546,7 @@ export function createRuntime({
       disposed = true
       for (const timer of completionTimers) clearTimeout(timer)
       completionTimers.clear()
+      injectedGlobal.clear()
       scheduler.dispose()
       store?.close()
     },
@@ -587,19 +648,32 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  // The global memory digest is a second prompt section, off by default: it
-  // describes *other* projects, so turning it on is an explicit choice.
-  if (typeof ctx.systemPrompt?.section === 'function' && config.injectGlobalSummary === true) {
+  // The global memory digest is a `<system-reminder>` message, not a prompt
+  // section: it lands after the system prompt and before the user's own text,
+  // where DSH puts workspace instructions and the request clock. Off by default
+  // — it describes *other* projects, so turning it on is an explicit choice.
+  if (config.injectGlobalSummary === true && typeof ctx.on === 'function') {
+    let factoryPromise
+    const resolveCreateUserMessage = () => {
+      if (factoryPromise === undefined) {
+        factoryPromise = importFromInstall('@deepseek-ai/dsh-llm').then(module => {
+          if (typeof module?.createUserMessage !== 'function') {
+            throw new Error('the installed dsh-llm does not export createUserMessage')
+          }
+          return module.createUserMessage
+        })
+      }
+      return factoryPromise
+    }
     try {
-      const dispose = ctx.systemPrompt.section({
-        name: 'memory-local:global',
-        order: 690,
-        interpolate: false,
-        text: () => runtime.globalPromptText(),
-      })
+      const dispose = ctx.on(
+        'agent/pre-step',
+        (payload, next) => runtime.preStep(payload, next, resolveCreateUserMessage),
+        { prepend: true },
+      )
       if (typeof dispose === 'function') disposers.push(dispose)
     } catch (error) {
-      logger.warn?.(`memory-local: global memory section unavailable: ${errorMessage(error)}`)
+      logger.warn?.(`memory-local: global memory reminder unavailable: ${errorMessage(error)}`)
     }
   }
 

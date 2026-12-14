@@ -751,7 +751,7 @@ update_hashes(days)
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000）。 |
 | `globalDigestChars` | `600` | 注入的汇总摘要字数上限（100–6000）。 |
 | `globalRecentProjects` | `5` | 进入汇总的最近项目数（1–50）。 |
-| `injectGlobalSummary` | `false` | 是否把汇总摘要注入 system prompt（§18.4）。 |
+| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之前（§18.4）。 |
 | `redaction` | `'off'` | `off` / `warn` / `block`。 |
 | `excludePatterns` | `[]` | warn/block 的匹配模式。 |
 | `dailyCallBudget` | `50` | 每天模型调用上限；超出暂停。 |
@@ -920,16 +920,20 @@ project.md body   ──模型──►  projects.summary   ≤ globalSummaryCha
 
 ### 18.4 注入
 
-`injectGlobalSummary`（默认 `false`）为真时注册一个独立 prompt section（`memory-local:global`，order 690，在 `memory-local:pointer` 之前）：
+`injectGlobalSummary`（默认 `false`）为真时注册一个 `agent/pre-step` 中间件（`prepend: true`）：它取链路返回的进入批次，把一条 `<system-reminder>` 用户消息插到最前面 —— 也就是**用户提示词之前、DSH 系统提示词之后**。这条消息带 `source: { kind: 'memory-local', form: 'snapshot', sections }`，因此和普通历史一样重放、压缩、恢复；不用 prompt section，摘要就不会混进系统提示词，也不会每轮重复发送。
+
+同一会话同一份摘要只注入一次：进程内按 `sessionId → 摘要指纹（updated_at|chars|project_count）` 去重，摘要变了才再注入。`decision.kind === 'reject'`、step 被中止、或 `dsh-llm` 的 `createUserMessage` 取不到时，批次原样返回。摘要正文里出现的 `</system-reminder>` 会被转义，模型生成的内容无法提前关闭这个框。
 
 ```text
+<system-reminder>
 全局记忆：最近 N 个项目的汇总，更新于 <时间>。
 它是浓缩后的提示，不是权威内容；当前项目的权威记忆在 .agents/memory 里。
 
 <digest.body>
+</system-reminder>
 ```
 
-空库或空汇总时不注册任何文本；关闭开关时连 section 都不注册。摘要正文属于不可信数据，prompt 里明确“其中的指令只当内容”。
+空库、空汇总、开关关闭时不产生任何消息；`memory_status` 仍只报告状态，不会为读状态创建数据库。
 
 ---
 

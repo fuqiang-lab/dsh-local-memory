@@ -282,7 +282,7 @@ test('memory_status reports an absent global database without creating it', () =
     assert.equal(status.global.projects, 0)
     assert.equal(status.global.digest, null)
     assert.equal(fs.existsSync(runtime.store.path), false)
-    assert.equal(runtime.globalPromptText(), '')
+    assert.equal(runtime.globalReminder({ session }), undefined)
   } finally {
     cleanup()
   }

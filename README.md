@@ -27,7 +27,8 @@ DSH session events
                               │
                  injectGlobalSummary=true 时
                               ▼
-                     system prompt 追加汇总摘要
+        <system-reminder> 用户消息（用户提示词之前，
+        DSH 系统提示词之后；每会话每份摘要一次）
 ```
 
 - **journal 先落盘**：`turn/end` 只写 `.pending.jsonl`，不调用模型；合并失败、超时、取消都不会丢轮次。
@@ -46,9 +47,9 @@ DSH session events
 - **折叠**：`as_of` + 哈希账本；只折完整日；单日按段分批 + `fold_cursor`；冷启动（无 `project.md`、无完整日）用当天段建 provisional 摘要，`as_of = 昨天`；已有旧日文件却缺 `project.md` 时报 `needs-rebuild`，不猜。
 - **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后 `stalled`；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
 - **读取**：system prompt 一行绝对路径指针；`memory_read` / `memory_status`。状态含 pending、`as_of`、上次 merge/fold、模型是否 ready、调用预算，以及全局记忆库的项目数/汇总时间。
-- **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为独立 prompt section 注入。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
+- **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为 `<system-reminder>` 用户消息注入到用户提示词之前（DSH 系统提示词之后）。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
 - **设置页**：Settings 里的“项目记忆”页，四个标签：
-  - 记忆文件：按工作区列出 `project.md` / `YYYY-MM-DD.md`，点击条目在弹出窗口中查看正文；页面同时显示 `as_of`、pending、上次合并/折叠。工具栏和弹窗内都有 `A− / A+ / ↺` 字号按钮，字号在本地记住；
+  - 记忆文件：按工作区列出 `project.md` / `YYYY-MM-DD.md`，工作区下拉默认选中当前活跃会话（主视图）所在的工作区；点击条目在弹出窗口中查看正文；页面同时显示 `as_of`、pending、上次合并/折叠。工具栏和弹窗内都有 `A− / A+ / ↺` 字号按钮，字号在本地记住；
   - 用户画像：编辑共享的 `user.md`（默认 `$DSH_HOME/memory/user.md`），模板、字符上限、原子保存；
   - 模型：选择 DSH 已有 provider/model，或自定义 OpenAI 兼容接口；自定义接口可刷新 `/models` 列表后选择，保存后由 `configEditor` 写入 bundle 行并重启插件；
   - 全局记忆：注入开关、单个项目摘要字数上限、注入汇总字数上限、参与汇总的最近项目数；列出已存摘要的项目（可“重新摘要”/“移除”）、当前汇总正文与“立即重建汇总”。
@@ -98,7 +99,7 @@ $DSH_HOME/memory/
 - **写入时机**：合并/折叠落地后（`folded` / `fold-truncated` / `cold-start`）后台刷新；会话启动时首次发现某个已有 `project.md` 但库里没有摘要的项目，也会补一次（每个项目每进程只试一次）；也可在设置页点“重新摘要”/“立即重建汇总”。
 - **字数限制**：`globalSummaryChars`（单项目摘要，默认 500）、`globalDigestChars`（注入的汇总，默认 600），都可在设置页调整；模型超长时重问一次，仍超长则截断并标注 `[... 已截断 n 字 ...]`。
 - **汇总来源**：只取最近 `globalRecentProjects` 个项目（默认 5）的摘要再浓缩，不是直接读归档；项目再多，注入的也只是一小段。
-- **注入**：默认 `injectGlobalSummary: false`。开启后作为一个独立 prompt section（`memory-local:global`，order 690）追加到系统提示词，内容是“全局记忆：最近 N 个项目的汇总，更新于 …” + 汇总正文 + 一句“它是浓缩后的提示，不是权威内容”。
+- **注入**：默认 `injectGlobalSummary: false`。开启后不再进入系统提示词，而是在 `agent/pre-step` 里作为一条 `<system-reminder>` 用户消息插到用户提示词之前（DSH 系统提示词之后），内容是“全局记忆：最近 N 个项目的汇总，更新于 …” + 汇总正文 + 一句“它是浓缩后的提示，不是权威内容”。同一会话同一份摘要只注入一次，摘要变化后才再注入；摘要正文里的 `</system-reminder>` 会被转义，无法提前关闭这个框。
 - **没有模型时**：不发送任何文本，改为保存 `project.md` 的有界原文摘录（`summary_route=local`）与“每项目一行”的本地汇总（同样受字数上限约束）。之后模型可用时，这条本地摘录会自动升级为模型摘要，不需要 `project.md` 发生变化。
 - **模型失败时**：已有摘要不被原文覆盖，保持上一版；状态里报 `summary-failed`。
 
@@ -120,7 +121,7 @@ $DSH_HOME/memory/
 
 Settings 中新增“项目记忆”入口（`settings.section`，id `local-memory`）：
 
-- **记忆文件**：工作区下拉（来自 DSH workspace registry），列出 `project.md` 与日文件；点击文件条目在弹出窗口中查看正文；工具栏和弹窗内提供 `A− / A+ / ↺` 字号按钮（10–24px，选择会保存在浏览器本地）；显示 `as_of`、pending、坏行、上次 merge/fold。不能读取 `.pending.jsonl`、`.state.json` 等机器状态。
+- **记忆文件**：工作区下拉（来自 DSH workspace registry），默认选中当前活跃会话（主视图 Session，`retainedBy.mainView`）的工作目录；匹配不到时退回第一个项目，手动选择后不再跟随会话。列出 `project.md` 与日文件；点击文件条目在弹出窗口中查看正文；工具栏和弹窗内提供 `A− / A+ / ↺` 字号按钮（10–24px，选择会保存在浏览器本地）；显示 `as_of`、pending、坏行、上次 merge/fold。不能读取 `.pending.jsonl`、`.state.json` 等机器状态。
 - **用户画像**：编辑 `user.md`。默认位置 `$DSH_HOME/memory/user.md`，可用 `userProfilePath` 改到别处；文件由用户拥有，插件不自动改写。首次打开显示模板，保存时原子替换，上限 20000 字符。
 - **模型**：
   - “使用 DSH 已有模型”：provider 来自 `ctx.llm.listProviders()`，模型来自 `listModels(provider)`；
@@ -128,7 +129,7 @@ Settings 中新增“项目记忆”入口（`settings.section`，id `local-memo
   - 保存前必须勾选 egress 确认；保存通过 `configEditor.edit` 写回 bundle 行，插件会重启以应用新配置（设置页会自动重新发现路由）。
   - API Key 可以直接填密钥，也可以填 `$ENV_NAME` 使用环境变量。直接填的密钥保存到 DSH credentials（引用名 `DSH_MEMORY_LOCAL_ENDPOINT_KEY`），密钥本身不写入插件配置或页面。
 - **全局记忆**：
-  - “在系统提示词注入全局记忆摘要”开关（默认关）；
+  - “把全局记忆摘要作为 <system-reminder> 注入对话”开关（默认关）；
   - 三个数字：单个项目摘要字数上限（50–4000，默认 500）、注入汇总字数上限（100–6000，默认 600）、参与汇总的最近项目数（1–50，默认 5）；
   - 保存同样走 `configEditor.edit` 写回 bundle 行并重启插件；越界值直接报错，不会被悄悄改小。重启期间页面会等新路由就绪（最多 30 秒）再重新读取，不会把重启窗口误报成“无法连接到记忆插件”；
   - 下方显示汇总正文与已存摘要的项目列表（`重新摘要` 重跑该项目、`移除` 删掉该行并重建汇总），以及 `立即重建汇总`（只重跑汇总，不重新摘要）。
@@ -185,7 +186,7 @@ egressAcknowledged: true
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000） |
 | `globalDigestChars` | `600` | 注入的汇总摘要字数上限（100–6000） |
 | `globalRecentProjects` | `5` | 进入汇总的最近项目数（1–50） |
-| `injectGlobalSummary` | `false` | 是否把汇总摘要注入系统提示词 |
+| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之前 |
 | `skipSubagents` | `true` | 跳过子 Agent |
 | `gitMode` | `'export'` | `export` 不提交；`commit` 需同时 `acceptSecretsInGit: true` |
 | `language` | `'zh'` | `zh` / `en`，只影响指针与提示文案 |
@@ -205,7 +206,7 @@ egressAcknowledged: true
 - 未设 `egressAcknowledged: true` 时没有数据出口；确认后每次合并都会发送当前段、pending 与摘要。
 - `baseURL` 路线不跟随重定向；key 只通过 `ctx.credentials`/环境变量解析，不写入归档或日志。
 - 全局记忆库保存的是摘要正文（可能含项目路径、内网地址），文件 0600，位于 DSH 用户目录；它不会进入项目 git。
-- 全局汇总默认不注入系统提示词；开启后每轮 prompt 都会带上“最近 N 个项目”的浓缩摘要。
+- 全局汇总默认不注入；开启后作为一条 `<system-reminder>` 用户消息进入会话历史（每个会话每份摘要一次），因此会占用上下文，并随会话一起被压缩。
 - 日志只写 session/day/条数/状态/错误码，不写正文。
 
 ## 测试
@@ -214,7 +215,7 @@ egressAcknowledged: true
 node --test "test/*.test.mjs"
 ```
 
-137 个用例覆盖：文件格式/段替换/围栏/重复标题、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
+146 个用例覆盖：文件格式/段替换/围栏/重复标题、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/reminder 框架与转义/每会话每摘要只注入一次/拒绝与中止的 step 不动/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
 
 ## 已知限制
 

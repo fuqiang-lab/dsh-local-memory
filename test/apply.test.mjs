@@ -69,12 +69,16 @@ function sectionFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-apply2-'))
   const sections = []
   const effects = []
+  const listeners = []
   const ctx = {
     logger: { info: () => {}, warn: () => {} },
     fiber: { entry: { options: { id: 'memory-local', name: 'dsh-local-memory' } } },
     get: () => undefined,
     inject: () => ({ dispose: () => {} }),
-    on: () => () => {},
+    on(event, handler, options) {
+      listeners.push({ event, handler, options })
+      return () => {}
+    },
     effect(fn, label) {
       const dispose = fn()
       effects.push({ label, dispose })
@@ -96,6 +100,7 @@ function sectionFixture() {
   return {
     root,
     sections,
+    listeners,
     config,
     ctx,
     cleanup: () => {
@@ -111,13 +116,14 @@ function sectionFixture() {
   }
 }
 
-test('the global digest section is registered only when injection is on', () => {
+test('the global digest is a pre-step reminder, not a prompt section', () => {
   const off = sectionFixture()
   try {
     apply(off.ctx, off.config)
     assert.deepEqual(off.sections.map(section => section.name), ['memory-local:pointer'])
     assert.equal(off.sections[0].order, 700)
     assert.equal(typeof off.sections[0].text, 'function')
+    assert.equal(off.listeners.some(listener => listener.event === 'agent/pre-step'), false)
   } finally {
     off.cleanup()
   }
@@ -125,11 +131,12 @@ test('the global digest section is registered only when injection is on', () => 
   const on = sectionFixture()
   try {
     apply(on.ctx, { ...on.config, injectGlobalSummary: true })
-    assert.deepEqual(on.sections.map(section => section.name), ['memory-local:pointer', 'memory-local:global'])
-    const global = on.sections.find(section => section.name === 'memory-local:global')
-    assert.equal(global.order, 690)
-    assert.equal(global.interpolate, false)
-    assert.equal(global.text(), '')
+    // The digest no longer enters the system prompt at all.
+    assert.deepEqual(on.sections.map(section => section.name), ['memory-local:pointer'])
+    const preStep = on.listeners.find(listener => listener.event === 'agent/pre-step')
+    assert.notEqual(preStep, undefined)
+    assert.equal(preStep.options?.prepend, true)
+    assert.equal(typeof preStep.handler, 'function')
   } finally {
     on.cleanup()
   }
