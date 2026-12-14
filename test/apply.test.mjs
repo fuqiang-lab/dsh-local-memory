@@ -43,7 +43,11 @@ test('the settings route waits for the webServer service instead of reading it a
     systemPrompt: { section: () => () => {} },
     tools: { register: () => () => {} },
   }
-  apply(ctx, { projectRoot: root, userProfilePath: path.join(root, 'user.md') })
+  apply(ctx, {
+    projectRoot: root,
+    userProfilePath: path.join(root, 'user.md'),
+    globalMemoryPath: path.join(root, 'global-memory.db'),
+  })
   try {
     assert.deepEqual(injects, [['webServer']])
     assert.ok(routes.has('/plugin/dsh-local-memory/endpoint'))
@@ -58,5 +62,75 @@ test('the settings route waits for the webServer service instead of reading it a
       }
     }
     fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+function sectionFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-apply2-'))
+  const sections = []
+  const effects = []
+  const ctx = {
+    logger: { info: () => {}, warn: () => {} },
+    fiber: { entry: { options: { id: 'memory-local', name: 'dsh-local-memory' } } },
+    get: () => undefined,
+    inject: () => ({ dispose: () => {} }),
+    on: () => () => {},
+    effect(fn, label) {
+      const dispose = fn()
+      effects.push({ label, dispose })
+      return () => dispose?.()
+    },
+    systemPrompt: {
+      section(options) {
+        sections.push(options)
+        return () => {}
+      },
+    },
+    tools: { register: () => () => {} },
+  }
+  const config = {
+    projectRoot: root,
+    userProfilePath: path.join(root, 'user.md'),
+    globalMemoryPath: path.join(root, 'global-memory.db'),
+  }
+  return {
+    root,
+    sections,
+    config,
+    ctx,
+    cleanup: () => {
+      for (const effect of effects) {
+        try {
+          effect.dispose?.()
+        } catch {
+          // teardown
+        }
+      }
+      fs.rmSync(root, { recursive: true, force: true })
+    },
+  }
+}
+
+test('the global digest section is registered only when injection is on', () => {
+  const off = sectionFixture()
+  try {
+    apply(off.ctx, off.config)
+    assert.deepEqual(off.sections.map(section => section.name), ['memory-local:pointer'])
+    assert.equal(off.sections[0].order, 700)
+    assert.equal(typeof off.sections[0].text, 'function')
+  } finally {
+    off.cleanup()
+  }
+
+  const on = sectionFixture()
+  try {
+    apply(on.ctx, { ...on.config, injectGlobalSummary: true })
+    assert.deepEqual(on.sections.map(section => section.name), ['memory-local:pointer', 'memory-local:global'])
+    const global = on.sections.find(section => section.name === 'memory-local:global')
+    assert.equal(global.order, 690)
+    assert.equal(global.interpolate, false)
+    assert.equal(global.text(), '')
+  } finally {
+    on.cleanup()
   }
 })

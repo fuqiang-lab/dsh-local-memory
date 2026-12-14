@@ -37,6 +37,8 @@ function fixture({ withModel = false } = {}) {
       model: withModel ? { provider: 'deepseek', model: 'deepseek-v4.1-flash' } : null,
       egressAcknowledged: withModel,
       userProfilePath: profilePath,
+      // Never let a status read touch the real $DSH_HOME database.
+      globalMemoryPath: path.join(root, 'global-memory.db'),
     }).config,
   }
   const edits = []

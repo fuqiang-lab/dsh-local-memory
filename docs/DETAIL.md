@@ -1,6 +1,6 @@
 # Local project memory
 
-把项目记忆保存为 `<project>/.agents/memory/` 下的普通 Markdown。0.3.0 包含崩溃安全的轮次 journal、可选的模型合并、`project.md` 日折叠、有界读取工具，以及管理记忆文件 / 用户画像 / 模型的设置页。
+把项目记忆保存为 `<project>/.agents/memory/` 下的普通 Markdown，并把做过的项目浓缩进 `$DSH_HOME/memory/global-memory.db`（SQLite）。0.4.0 包含崩溃安全的轮次 journal、可选的模型合并、`project.md` 日折叠、跨项目全局记忆、有界读取工具，以及管理记忆文件 / 用户画像 / 模型 / 全局记忆的设置页。
 
 ## 功能
 
@@ -10,7 +10,8 @@
 - **合并**：空闲或达到 `maxTurns` 后，用所选模型把 pending 轮次改写成该会话的当前段；只接受白名单标题、有界、非空输出；不合规重问一次；人工编辑冲突时不覆盖。
 - **折叠**：只把已完成的日文件折入 `project.md`；frontmatter `as_of` 表示摘要折到哪一天；哈希账本发现被编辑过的旧日文件；冷启动用当天段建 provisional 摘要（`as_of=昨天`），有旧日文件却缺摘要时报告 `needs-rebuild`。
 - **读取**：系统提示一行指针指向 `memory/project.md`；`memory_read` 读摘要或指定日文件，`memory_status` 报告 pending、as_of、上次合并/折叠、模型与 egress 状态。
-- **设置页**：Settings 中的“项目记忆”入口提供三个标签——查看项目记忆文件（点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）。模型配置通过 `configEditor` 写回 bundle 行，保存后插件重启。
+- **全局记忆**：折叠落地后，用同一模型把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`；再把最近 `globalRecentProjects` 个项目的摘要进一步浓缩成 ≤`globalDigestChars` 的汇总。`injectGlobalSummary=true` 时汇总以独立 prompt section 注入系统提示词；默认关闭。没有模型或未确认 egress 时只存本地摘录与逐行汇总，不发送任何文本；模型失败时保留上一版摘要。
+- **设置页**：Settings 中的“项目记忆”入口提供四个标签——查看项目记忆文件（点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）、配置全局记忆（注入开关、两处字数上限、最近项目数、查看/重建摘要与汇总）。模型与全局设置通过 `configEditor` 写回 bundle 行，保存后插件重启。
 - **安全写**：段替换只改目标段字节；覆盖前快照；原子替换；项目锁；重复段标题报错；围栏里的 `#` 不算标题。
 
 ## 模型
@@ -35,6 +36,24 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 4. 模型可用 `memory_status` 确认归档状态，用 `memory_read` 读取摘要或某天细节。
 5. 打开 `.agents/README.md`，它告诉下一个 Agent 先读什么、哪些文件可以删。
 
+## 全局记忆
+
+`$DSH_HOME/memory/global-memory.db` 是跨项目的那部分记忆（默认路径，可用 `globalMemoryPath` 覆盖）：
+
+- `projects` 表：每个做过的项目一行——`root`（唯一）、`title`、`summary`、`summary_chars`、`source_hash`、`source_as_of`、时间戳；
+- `digest` 表：一行汇总——`body`、`chars`、`project_count`、`source_key`（哪些项目、哪个版本、哪个上限、哪条路线）、`updated_at`。
+
+写入时机是折叠落地之后（`folded` / `fold-truncated` / `cold-start`），以及会话启动时首次发现一个库里还没有摘要的已有项目；设置页也能立即重建。来源哈希没变就跳过，不重复调用模型；只有本地摘录（`summary_route=local`）会在模型可用后升级一次。字数上限都在设置页可调（默认单项目 500、汇总 600），模型超长会重问一次，仍超长则截断并标注。`memory_status` 只报告状态，不会为读状态而创建数据库文件。
+
+注入的系统提示词内容形如：
+
+```text
+全局记忆：最近 3 个项目的汇总，更新于 2026-12-13T12:00:00+08:00。
+它是浓缩后的提示，不是权威内容；当前项目的权威记忆在 .agents/memory 里。
+
+<汇总正文>
+```
+
 ## 用户画像
 
 `user.md` 默认在 `$DSH_HOME/memory/user.md`（可用 `userProfilePath` 覆盖），由用户在设置页维护，插件只读取、不自动改写。首次打开显示模板，保存时原子替换，上限 20000 字符。
@@ -49,9 +68,11 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 - 子 Agent 默认跳过；可通过配置关闭。
 - Windows 文件锁使用锁文件与过期时间，不依赖 `flock`。
 - 安装/升级后需要重载或重启 Host 才会加载新的模块代际。
+- 全局记忆需要 `node:sqlite`（Node ≥ 22.5；24 起无需 flag）；缺失时数据库报 `sqlite-unavailable`，项目归档不受影响。
 
 ## 文件
 
 - `project.md`：当前真相；frontmatter 的 `as_of` 表示摘要折到哪一天。
 - `YYYY-MM-DD.md`：按会话开始日归档，每个 `# <sessionId>` 是一段。
 - `.pending.jsonl` / `.pending.lock` / `.pending.emergency` / `.state.json` / `.history/` / `.lock`：机器状态，删掉只丢增量与撤销。
+- `$DSH_HOME/memory/global-memory.db`：全局记忆（项目摘要 + 汇总）；删掉只丢全局摘要。

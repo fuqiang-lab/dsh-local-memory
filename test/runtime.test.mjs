@@ -7,6 +7,7 @@ import test from 'node:test'
 import { createRuntime } from '../index.js'
 import { readDaily, readProject, upsertSegment, writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
+import { createGlobalStore } from '../src/global-store.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
 import { readPending } from '../src/pending.js'
 import { readState } from '../src/state.js'
@@ -43,7 +44,10 @@ function fixture() {
     warn: message => errors.push(String(message)),
   }
   const config = { ...resolveConfig({}).config, projectRoot: root }
-  const runtime = createRuntime({ ctx, config, logger, now: () => NOW })
+  // A temp database: the runtime summarizes into it after a fold, and a test
+  // must never touch the developer's real $DSH_HOME.
+  const store = createGlobalStore({ path: path.join(root, 'global-memory.db'), logger })
+  const runtime = createRuntime({ ctx, config, logger, now: () => NOW, store })
   const session = {
     id: 'session-abc123',
     header: { createdAt: NOW.getTime(), cwd: root },
@@ -58,7 +62,11 @@ function fixture() {
     runtime,
     session,
     agent,
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    // Close the database first: on Windows an open handle makes rmSync fail.
+    cleanup: () => {
+      store.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    },
   }
 }
 
@@ -242,6 +250,39 @@ test('subagent sessions are skipped by default', () => {
     }
     const result = runtime.onSessionEvent(subagentSession, { type: 'turn/end', data: { turn: 1, reason: 'completed' } })
     assert.equal(result.status, 'skipped-subagent')
+  } finally {
+    cleanup()
+  }
+})
+
+test('an existing project.md is adopted into global memory at session start', async () => {
+  const { root, runtime, agent, cleanup } = fixture()
+  try {
+    const paths = archivePaths(root)
+    ensureLayout(paths, { gitMode: 'export' })
+    writeProject(paths, { body: '## 项目\n- 已经存在的归档。', asOf: '2026-12-12', generator: 'test/0.4.0', now: NOW })
+    runtime.onAgentCreated({ agent, source: 'startup' })
+    for (let round = 0; round < 40 && runtime.store.getProject(root) === undefined; round += 1) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const row = runtime.store.getProject(root)
+    assert.equal(row === undefined, false)
+    assert.match(row.summary, /已经存在的归档/)
+    assert.equal(runtime.store.readDigest().projectCount, 1)
+  } finally {
+    cleanup()
+  }
+})
+
+test('memory_status reports an absent global database without creating it', () => {
+  const { runtime, session, cleanup } = fixture()
+  try {
+    const status = runtime.statusForAgent({ session })
+    assert.equal(status.global.created, false)
+    assert.equal(status.global.projects, 0)
+    assert.equal(status.global.digest, null)
+    assert.equal(fs.existsSync(runtime.store.path), false)
+    assert.equal(runtime.globalPromptText(), '')
   } finally {
     cleanup()
   }

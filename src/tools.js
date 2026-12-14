@@ -73,6 +73,23 @@ function renderStatus(value) {
   } else {
     lines.push(`merge: ${value.config.mergeEnabled} · model ${value.config.modelConfigured ? 'configured' : 'not configured'}`)
   }
+  const global = value.global
+  if (global) {
+    if (global.available === false) {
+      lines.push(`global memory: unavailable${global.problem ? ` (${global.problem})` : ''}`)
+    } else if (global.created === false) {
+      lines.push(`global memory: not created yet · inject ${global.inject ? 'on' : 'off'}`)
+    } else {
+      const digest = global.digest
+      lines.push(
+        `global memory: ${global.projects} project(s), ${global.path}`
+        + ` · inject ${global.inject ? 'on' : 'off'}`
+        + (digest === null || digest === undefined
+          ? ' · no digest yet'
+          : ` · digest ${digest.chars} chars from ${digest.projectCount} project(s), updated ${digest.updatedAt}`),
+      )
+    }
+  }
   return textBlock(lines.join('\n'))
 }
 
@@ -126,7 +143,8 @@ export function buildMemoryTools({ defineTool, readForAgent, statusForAgent }) {
       name: 'memory_status',
       description:
         'Report whether project memory exists and how current it is: archive location, project.md '
-        + 'as_of, daily files, unmerged pending turns, and whether a merge model is configured. '
+        + 'as_of, daily files, unmerged pending turns, whether a merge model is configured, and what '
+        + 'the cross-project global memory database holds. '
         + 'Takes no arguments. Use it when you need to know whether memory can be trusted before '
         + 'citing it.',
       parameters: {},
@@ -143,6 +161,11 @@ export function buildMemoryTools({ defineTool, readForAgent, statusForAgent }) {
             pending: { type: 'object', additionalProperties: true, description: 'Journal counts.' },
             lastJournal: { type: 'object', additionalProperties: true, description: 'Most recent journal write.' },
             config: { type: 'object', additionalProperties: true, description: 'Effective memory config flags.' },
+            global: {
+              type: ['object', 'null'],
+              additionalProperties: true,
+              description: 'Global memory database: project count, digest age, injection switch.',
+            },
             schema: { type: 'integer', description: 'Archive schema version.' },
           },
         },

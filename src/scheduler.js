@@ -15,6 +15,8 @@ import { readState } from './state.js'
 import { sessionHeading } from './headings.js'
 
 const BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000]
+/** Fold outcomes that leave `project.md` coherent enough to summarize. */
+const FOLD_OK = new Set(['folded', 'fold-truncated', 'cold-start', 'nothing-to-fold'])
 const RETRYABLE = new Set([
   'model-failed', 'conflict', 'rejected', 'write-failed', 'lock-busy',
   'day-full', 'input-too-large', 'read-failed', 'cleared-failed', 'fold-failed',
@@ -26,8 +28,9 @@ const RETRYABLE = new Set([
  * @param {{ready: boolean, blockedReason?: string, complete: Function}} deps.caller
  * @param {object} [deps.logger]
  * @param {() => Date} [deps.now]
+ * @param {(input: {projectRoot: string, fold: object, signal: AbortSignal}) => Promise<unknown>} [deps.afterFold]
  */
-export function createMergeScheduler({ config, caller, logger = console, now = () => new Date() }) {
+export function createMergeScheduler({ config, caller, logger = console, now = () => new Date(), afterFold }) {
   const entries = new Map()
   let disposed = false
 
@@ -113,6 +116,15 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
         scheduleRetry(entry, target)
       } else if (fold !== undefined) {
         entry.backoff = 0
+      }
+      // The global digest is downstream of the archive: it runs only after a
+      // fold landed, and its failures never change the merge outcome.
+      if (FOLD_OK.has(fold?.status) && typeof afterFold === 'function') {
+        try {
+          await afterFold({ projectRoot: target.projectRoot, fold, signal: entry.controller?.signal })
+        } catch (error) {
+          logger.warn?.(`memory-local: post-fold global summary failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
       return { ...merged, fold }
     } catch (error) {

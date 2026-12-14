@@ -7,6 +7,7 @@ import test from 'node:test'
 import { createRuntime } from '../index.js'
 import { readProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
+import { createGlobalStore } from '../src/global-store.js'
 import { archivePaths } from '../src/paths.js'
 import { appendPending, pendingId, readPending } from '../src/pending.js'
 import { readState } from '../src/state.js'
@@ -44,7 +45,10 @@ function fixture({ overrides = {}, modelCaller = caller() } = {}) {
     idleMs: 30,
     ...overrides,
   }
-  const runtime = createRuntime({ ctx, config, logger, now: () => NOW, caller: modelCaller })
+  // A temp database: a landed fold summarizes into it, and a test must never
+  // touch the developer's real $DSH_HOME.
+  const store = createGlobalStore({ path: path.join(root, 'global-memory.db'), logger })
+  const runtime = createRuntime({ ctx, config, logger, now: () => NOW, caller: modelCaller, store })
   const session = {
     id: 'session-abc123',
     header: { createdAt: NOW.getTime(), cwd: root },
@@ -52,7 +56,18 @@ function fixture({ overrides = {}, modelCaller = caller() } = {}) {
   }
   let events = turnEvents(1)
   const agent = { session }
-  return { root, config, runtime, session, agent, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return {
+    root,
+    config,
+    runtime,
+    session,
+    agent,
+    // Close the database first: on Windows an open handle makes rmSync fail.
+    cleanup: () => {
+      store.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    },
+  }
 }
 
 test('journaling arms an idle merge that writes the day and cold-starts project.md', async () => {
@@ -186,6 +201,45 @@ test('catch-up merges another session left in the journal', async () => {
     assert.equal(readPending(paths).records.length, 0)
     const daily = fs.readFileSync(paths.dailyFile(DAY), 'utf8')
     assert.match(daily, /# session-old/)
+  } finally {
+    runtime.dispose()
+    cleanup()
+  }
+})
+
+test('a landed fold summarizes the project into the global database', async () => {
+  const { root, runtime, session, agent, cleanup } = fixture()
+  try {
+    runtime.onAgentCreated({ agent, source: 'startup' })
+    runtime.onSessionEvent(session, turnEvents(1)[2])
+    await wait(300)
+    const row = runtime.store.getProject(root)
+    assert.equal(row === undefined, false)
+    assert.match(row.summary, /合并完成/)
+    assert.equal(runtime.store.readDigest().projectCount, 1)
+
+    // Injection is off by default: the digest exists but stays out of the prompt.
+    assert.equal(runtime.globalPromptText(), '')
+    const status = runtime.globalStatus()
+    assert.equal(status.available, true)
+    assert.equal(status.inject, false)
+    assert.equal(status.projects, 1)
+  } finally {
+    runtime.dispose()
+    cleanup()
+  }
+})
+
+test('the digest reaches the system prompt only when injection is enabled', async () => {
+  const { runtime, session, agent, cleanup } = fixture({ overrides: { injectGlobalSummary: true } })
+  try {
+    runtime.onAgentCreated({ agent, source: 'startup' })
+    runtime.onSessionEvent(session, turnEvents(1)[2])
+    await wait(300)
+    const text = runtime.globalPromptText()
+    assert.match(text, /全局记忆/)
+    assert.match(text, /最近 1 个项目/)
+    assert.match(text, /合并完成/)
   } finally {
     runtime.dispose()
     cleanup()

@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '项目记忆',
       title: '项目记忆',
-      intro: '查看本项目的记忆文件、维护用户画像，并选择用于记忆合并的模型。',
-      tabs: { files: '记忆文件', profile: '用户画像', model: '模型' },
+      intro: '查看本项目的记忆文件、维护用户画像、选择合并模型，并配置跨项目的全局记忆。',
+      tabs: { files: '记忆文件', profile: '用户画像', model: '模型', global: '全局记忆' },
       loading: '正在读取…',
       retry: '重试',
       refresh: '刷新',
@@ -110,12 +110,47 @@ window.__ModuleLoader__.load({
         writable: '配置文件不可写',
         writableHint: '这个插件不是从 profile 配置加载的，设置页无法保存模型配置。',
       },
+      global: {
+        intro: '全局记忆把做过的项目浓缩成一小段，跨项目共享。数据库是 DSH 用户目录下的 global-memory.db（SQLite），不属于任何项目。默认不进入系统提示词。',
+        path: '数据库',
+        projectsCount: '已存摘要的项目',
+        unavailable: '数据库不可用',
+        unavailableHint: '当前 Node 运行时没有 node:sqlite，或数据库文件无法打开；项目归档不受影响。',
+        disabledHint: '配置里已关闭 globalMemoryEnabled',
+        inject: '在系统提示词注入全局记忆摘要',
+        injectHint: '开启后，新会话的系统提示词会附上“最近几个项目的汇总”；只在汇总非空时出现。保存后插件会重启以应用设置。',
+        summaryChars: '单个项目摘要字数上限',
+        digestChars: '注入的汇总字数上限',
+        recentProjects: '参与汇总的最近项目数',
+        charsHint: '字数上限（含），超出时要求模型重写一次，仍超出则截断并标注：',
+        projectsHint: '只有最近这么多个项目进入汇总（含）：',
+        save: '保存全局设置',
+        saved: '已保存，插件正在重启以应用新设置。',
+        restartSlow: '设置已保存；插件重启时间较长，稍后点“刷新”查看。',
+        digest: '注入的汇总摘要',
+        digestEmpty: '还没有汇总摘要。等一次合并/折叠完成，或点“立即重建汇总”。',
+        projectCount: '项目数',
+        rebuildDigest: '立即重建汇总',
+        rebuilt: '汇总已重建。',
+        summaries: '已保存的项目摘要',
+        summariesEmpty: '还没有项目摘要。合并/折叠完成后会自动生成。',
+        resummarize: '重新摘要',
+        updatedOne: '项目摘要已更新。',
+        remove: '移除',
+        removed: '已移除该项目摘要。',
+        updated: '更新于',
+        chars: '字',
+        localBadge: '本地摘录',
+        model: '摘要模型',
+        modelLocal: '未配置模型：保存原文摘录，不发送任何数据',
+        notWritableHint: '这个插件不是从 profile 配置加载的，设置页无法保存全局记忆设置。',
+      },
     }
     const en = {
       nav: 'Project memory',
       title: 'Project memory',
-      intro: 'Inspect this project’s memory files, maintain your user profile, and choose the model used for merges.',
-      tabs: { files: 'Files', profile: 'Profile', model: 'Model' },
+      intro: 'Inspect this project’s memory files, maintain your user profile, choose the model used for merges, and configure cross-project global memory.',
+      tabs: { files: 'Files', profile: 'Profile', model: 'Model', global: 'Global' },
       loading: 'Loading…',
       retry: 'Retry',
       refresh: 'Refresh',
@@ -194,6 +229,41 @@ window.__ModuleLoader__.load({
         noCustomModels: 'No model list has been fetched yet.',
         writable: 'Config not writable',
         writableHint: 'This plugin was not loaded from the profile, so model settings cannot be saved here.',
+      },
+      global: {
+        intro: 'Global memory condenses the projects you worked on into one short block shared across projects. The database is a SQLite file (global-memory.db) in the DSH user directory, outside every project. It is not injected by default.',
+        path: 'Database',
+        projectsCount: 'Projects with a summary',
+        unavailable: 'Database unavailable',
+        unavailableHint: 'This Node runtime has no node:sqlite, or the file cannot be opened. The project archive is unaffected.',
+        disabledHint: 'globalMemoryEnabled is off in the config',
+        inject: 'Inject the global memory digest into the system prompt',
+        injectHint: 'When on, a new session’s system prompt carries a digest of the most recent projects, and only when the digest is non-empty. Saving restarts the plugin to apply it.',
+        summaryChars: 'Character limit per project summary',
+        digestChars: 'Character limit of the injected digest',
+        recentProjects: 'Projects folded into the digest',
+        charsHint: 'Inclusive limit; the model is asked once more when it overshoots, then the answer is cut and marked: ',
+        projectsHint: 'Only this many of the most recent projects enter the digest: ',
+        save: 'Save global settings',
+        saved: 'Saved; the plugin is restarting to apply the new settings.',
+        restartSlow: 'Saved; the plugin is taking long to restart. Press Refresh in a moment.',
+        digest: 'Injected digest',
+        digestEmpty: 'No digest yet. Wait for a merge/fold, or press “Rebuild digest”.',
+        projectCount: 'Projects',
+        rebuildDigest: 'Rebuild digest',
+        rebuilt: 'The digest was rebuilt.',
+        summaries: 'Stored project summaries',
+        summariesEmpty: 'No project summary yet; one is written after a merge/fold.',
+        resummarize: 'Re-summarize',
+        updatedOne: 'The project summary was updated.',
+        remove: 'Remove',
+        removed: 'The project summary was removed.',
+        updated: 'Updated',
+        chars: 'chars',
+        localBadge: 'local excerpt',
+        model: 'Summary model',
+        modelLocal: 'No model configured: a marked excerpt is stored, nothing is sent',
+        notWritableHint: 'This plugin was not loaded from the profile, so global memory settings cannot be saved here.',
       },
     }
 
@@ -299,6 +369,42 @@ window.__ModuleLoader__.load({
       throw failure
     }
 
+    const RESTART_WAIT_MS = 30_000
+    const RESTART_POLL_MS = 250
+
+    /**
+     * Wait until the plugin's route exists again.
+     *
+     * Saving a setting restarts the plugin fiber, which disposes the old
+     * per-activation route and mints a new path. Discovery is the honest
+     * signal: it answers exactly when the new activation registered its
+     * routes, so polling it is what tells "still restarting" from "gone".
+     */
+    async function waitForRoute({ timeoutMs = RESTART_WAIT_MS, intervalMs = RESTART_POLL_MS } = {}) {
+      const started = Date.now()
+      for (;;) {
+        forgetEndpoint()
+        try {
+          await endpoint()
+          return true
+        } catch {
+          if (Date.now() - started >= timeoutMs) return false
+          await sleep(intervalMs)
+        }
+      }
+    }
+
+    /** Run a call; when the failure looks like a restart, wait for the route and retry once. */
+    async function callThroughRestart(run) {
+      try {
+        return await run()
+      } catch (error) {
+        if (!isRestartingChannel(error)) throw error
+        if (!(await waitForRoute())) throw error
+        return await run()
+      }
+    }
+
     // -----------------------------------------------------------------------
     // Small controls
     // -----------------------------------------------------------------------
@@ -362,13 +468,14 @@ window.__ModuleLoader__.load({
 .dlm-divider{height:.5px;background:var(--dsw-alias-border-l1);margin:2px 0}
 `
 
-    function useAsync(run, deps) {
+    function useAsync(run, deps, { patient = false } = {}) {
       const [state, setState] = React.useState({ status: 'loading', data: undefined, error: undefined })
       const [nonce, setNonce] = React.useState(0)
       React.useEffect(() => {
         let live = true
         setState({ status: 'loading', data: undefined, error: undefined })
-        run()
+        const load = patient ? () => callThroughRestart(run) : run
+        load()
           .then(data => {
             if (live) setState({ status: 'ready', data, error: undefined })
           })
@@ -467,7 +574,7 @@ window.__ModuleLoader__.load({
     }
 
     function FilesTab({ t }) {
-      const [overview, reloadOverview] = useAsync(() => call('overview', {}), [])
+      const [overview, reloadOverview] = useAsync(() => call('overview', {}), [], { patient: true })
       const [selectedRoot, setSelectedRoot] = React.useState(undefined)
       const [dialog, setDialog] = React.useState(undefined)
       const [fontSize, setFontSize] = React.useState(readStoredFontSize)
@@ -492,6 +599,7 @@ window.__ModuleLoader__.load({
       const [listing, reloadListing] = useAsync(
         () => (selectedRoot === undefined ? Promise.resolve(undefined) : call('files', { projectRoot: selectedRoot })),
         [selectedRoot],
+        { patient: true },
       )
 
       React.useEffect(() => {
@@ -658,7 +766,7 @@ window.__ModuleLoader__.load({
     // Profile tab
     // -----------------------------------------------------------------------
     function ProfileTab({ t }) {
-      const [state, reload] = useAsync(() => call('profile', {}), [])
+      const [state, reload] = useAsync(() => call('profile', {}), [], { patient: true })
       const [text, setText] = React.useState(undefined)
       const [busy, setBusy] = React.useState(false)
       const [notice, setNotice] = React.useState(undefined)
@@ -760,8 +868,8 @@ window.__ModuleLoader__.load({
     // Model tab
     // -----------------------------------------------------------------------
     function ModelTab({ t }) {
-      const [state, reload] = useAsync(() => call('settings', {}), [])
-      const [providersState] = useAsync(() => call('providers', {}), [])
+      const [state, reload] = useAsync(() => call('settings', {}), [], { patient: true })
+      const [providersState] = useAsync(() => call('providers', {}), [], { patient: true })
       const [form, setForm] = React.useState(undefined)
       const [models, setModels] = React.useState({ status: 'idle', rows: [], error: undefined })
       const [customModels, setCustomModels] = React.useState({ status: 'idle', rows: [], error: undefined })
@@ -848,8 +956,9 @@ window.__ModuleLoader__.load({
             egressAcknowledged: form.egressAcknowledged,
           })
           setNotice(t.model.saved)
-          forgetEndpoint()
-          reload()
+          // The plugin restarts to apply the new config; read again only once
+          // its route is back, or the page would show a false failure.
+          if (await waitForRoute()) reload()
         } catch (error) {
           setProblem(String(error?.message ?? error))
         } finally {
@@ -1095,6 +1204,230 @@ window.__ModuleLoader__.load({
     }
 
     // -----------------------------------------------------------------------
+    // Global memory tab
+    // -----------------------------------------------------------------------
+    function GlobalTab({ t }) {
+      const [state, reload] = useAsync(() => call('globalMemory', {}), [], { patient: true })
+      const [form, setForm] = React.useState(undefined)
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState(undefined)
+      const [problem, setProblem] = React.useState(undefined)
+
+      React.useEffect(() => {
+        if (state.status !== 'ready' || form !== undefined) return
+        const data = state.data ?? {}
+        setForm({
+          inject: data.inject === true,
+          summaryChars: String(data.summaryChars ?? 500),
+          digestChars: String(data.digestChars ?? 600),
+          recentProjects: String(data.recentProjects ?? 5),
+        })
+      }, [state, form])
+
+      if (state.status === 'loading') return jsx(Loading, { t })
+      if (state.status === 'failed') return jsx(Failure, { t, error: state.error, onRetry: reload })
+      const data = state.data ?? {}
+      if (form === undefined) return jsx(Loading, { t })
+
+      const limits = data.limits ?? {
+        summaryChars: { min: 50, max: 4000 },
+        digestChars: { min: 100, max: 6000 },
+        recentProjects: { min: 1, max: 50 },
+      }
+      const writable = data.writable === true
+      const projects = data.projects ?? []
+      const digest = data.digest
+
+      const set = (key, value) => {
+        setForm(current => ({ ...current, [key]: value }))
+        setNotice(undefined)
+      }
+
+      const run = async (work, done) => {
+        setBusy(true)
+        setProblem(undefined)
+        setNotice(undefined)
+        try {
+          const result = await work()
+          setNotice(done)
+          if (result?.restarting === true) {
+            // Saving settings restarts the plugin fiber. Reading again right
+            // away races that restart and would show a false "cannot reach"
+            // screen, so the buttons are re-enabled and the new route is
+            // awaited before reading.
+            setBusy(false)
+            if (await waitForRoute()) {
+              reload()
+            } else {
+              setProblem(t.global.restartSlow)
+            }
+          } else {
+            reload()
+          }
+        } catch (error) {
+          setProblem(String(error?.message ?? error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const numberField = (label, key, range, hint) => jsxs('div', {
+        className: 'dlm-field',
+        children: [
+          jsx('span', { className: 'dlm-label', children: label }),
+          jsx('input', {
+            className: 'dlm-input',
+            type: 'number',
+            min: range.min,
+            max: range.max,
+            step: 1,
+            value: form[key],
+            disabled: busy,
+            onChange: event => set(key, event.currentTarget.value),
+          }),
+          jsx('p', { className: 'dlm-hint', children: `${hint ?? ''}${range.min}–${range.max}` }),
+        ],
+      }, key)
+
+      return jsxs('div', {
+        className: 'dlm-panel',
+        children: [
+          jsx('p', { className: 'dlm-hint', children: t.global.intro }),
+          jsx(Chips, {
+            rows: [
+              { text: `${t.global.path}: ${data.path}` },
+              data.available
+                ? { text: `${t.global.projectsCount}: ${projects.length}`, tone: 'ok' }
+                : { text: data.problem ?? t.global.unavailable, tone: 'bad' },
+              data.enabled === false ? { text: t.global.disabledHint, tone: 'warn' } : null,
+              { text: data.model.ready ? `${t.global.model}: ${data.model.label}` : t.global.modelLocal },
+            ],
+          }),
+          data.available ? null : jsx('p', { className: 'dlm-hint', children: t.global.unavailableHint }),
+          writable ? null : jsx('p', { className: 'dlm-hint', children: t.global.notWritableHint }),
+
+          jsx('div', { className: 'dlm-divider' }),
+          jsxs('label', {
+            className: 'dlm-check',
+            children: [
+              jsx('input', {
+                type: 'checkbox',
+                checked: form.inject,
+                disabled: busy || !writable,
+                onChange: event => set('inject', event.currentTarget.checked),
+              }),
+              jsx('span', { children: t.global.inject }),
+            ],
+          }),
+          jsx('p', { className: 'dlm-hint', children: t.global.injectHint }),
+          numberField(t.global.summaryChars, 'summaryChars', limits.summaryChars, t.global.charsHint),
+          numberField(t.global.digestChars, 'digestChars', limits.digestChars, t.global.charsHint),
+          numberField(t.global.recentProjects, 'recentProjects', limits.recentProjects, t.global.projectsHint),
+
+          problem === undefined ? null : jsx('p', { className: 'dlm-error', children: problem }),
+          notice === undefined ? null : jsx('p', { className: 'dlm-ok', children: notice }),
+          jsxs('div', {
+            className: 'dlm-row',
+            children: [
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                'data-variant': 'primary',
+                disabled: busy || !writable,
+                onClick: () => run(
+                  () => call('saveGlobalMemory', {
+                    inject: form.inject,
+                    summaryChars: Number(form.summaryChars),
+                    digestChars: Number(form.digestChars),
+                    recentProjects: Number(form.recentProjects),
+                  }),
+                  t.global.saved,
+                ),
+                children: t.global.save,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy || !data.available,
+                onClick: () => run(() => call('refreshGlobalMemory', { digestOnly: true }), t.global.rebuilt),
+                children: t.global.rebuildDigest,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy,
+                onClick: reload,
+                children: t.refresh,
+              }),
+            ],
+          }),
+
+          jsx('div', { className: 'dlm-divider' }),
+          jsx('span', { className: 'dlm-label', children: t.global.digest }),
+          digest === null || digest === undefined
+            ? jsx('p', { className: 'dlm-empty', children: t.global.digestEmpty })
+            : jsxs('div', {
+              className: 'dlm-card',
+              children: [
+                jsx(Chips, {
+                  rows: [
+                    { text: `${t.global.projectCount}: ${digest.projectCount}` },
+                    { text: `${digest.chars} ${t.global.chars}` },
+                    { text: `${t.global.updated}: ${digest.updatedAt}` },
+                  ],
+                }),
+                jsx('pre', { className: 'dlm-pre', children: digest.body }),
+              ],
+            }),
+
+          jsx('div', { className: 'dlm-divider' }),
+          jsx('span', { className: 'dlm-label', children: t.global.summaries }),
+          projects.length === 0
+            ? jsx('p', { className: 'dlm-empty', children: t.global.summariesEmpty })
+            : jsx('div', {
+              className: 'dlm-list',
+              children: projects.map(row => jsxs('div', {
+                className: 'dlm-card',
+                children: [
+                  jsx('div', {
+                    className: 'dlm-row',
+                    children: [
+                      jsx('strong', { children: row.title }),
+                      jsx('span', { className: 'dlm-label', children: row.root }),
+                      jsx('span', { className: 'dlm-chip', children: `${row.chars} ${t.global.chars}` }),
+                      row.route === 'local' ? jsx('span', { className: 'dlm-chip', 'data-tone': 'warn', children: t.global.localBadge }) : null,
+                      row.sourceAsOf === null ? null : jsx('span', { className: 'dlm-chip', children: `as_of ${row.sourceAsOf}` }),
+                    ],
+                  }),
+                  jsx('pre', { className: 'dlm-pre', children: row.summary }),
+                  jsxs('div', {
+                    className: 'dlm-row',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'dlm-button',
+                        disabled: busy,
+                        onClick: () => run(() => call('refreshGlobalMemory', { projectRoot: row.root }), t.global.updatedOne),
+                        children: t.global.resummarize,
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'dlm-button',
+                        'data-variant': 'danger',
+                        disabled: busy,
+                        onClick: () => run(() => call('removeGlobalProject', { projectRoot: row.root }), t.global.removed),
+                        children: t.global.remove,
+                      }),
+                    ],
+                  }),
+                ],
+              }, row.root)),
+            }),
+        ],
+      })
+    }
+
+    // -----------------------------------------------------------------------
     // Section shell
     // -----------------------------------------------------------------------
     function SettingsSection({ locale: bound }) {
@@ -1115,6 +1448,7 @@ window.__ModuleLoader__.load({
         ['files', t.tabs.files, FilesTab],
         ['profile', t.tabs.profile, ProfileTab],
         ['model', t.tabs.model, ModelTab],
+        ['global', t.tabs.global, GlobalTab],
       ]
       const Active = tabs.find(row => row[0] === tab)?.[2] ?? FilesTab
 

@@ -1,7 +1,7 @@
 {
   "name": "@fqiang/dsh-local-memory",
-  "version": "0.3.1",
-  "description": "DeepSeek Harness bundle: zero-dependency project memory in .agents/memory with a settings page for memory files, the user profile, and model selection.",
+  "version": "0.4.1",
+  "description": "DeepSeek Harness bundle: zero-dependency project memory in .agents/memory plus a cross-project SQLite global memory, with a settings page for memory files, the user profile, global memory, and model selection.",
   "license": "MIT",
   "type": "module",
   "main": "index.js",
@@ -59,6 +59,7 @@
     "dsh-plugin",
     "cordis",
     "memory",
-    "markdown"
+    "markdown",
+    "sqlite"
   ]
 }

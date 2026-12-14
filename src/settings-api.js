@@ -11,7 +11,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { readDaily, readProject } from './archive.js'
-import { baseURLProblem, listEndpointModels, modelLabel, modelSelection } from './model.js'
+import { GLOBAL_LIMITS } from './config.js'
+import { createGlobalStore, resolveGlobalDbPath } from './global-store.js'
+import { refreshGlobalMemory, rebuildGlobalDigest } from './global-summary.js'
+import { baseURLProblem, createModelCaller, listEndpointModels, modelLabel, modelSelection } from './model.js'
 import { archivePaths, listDailyDays, safeJoin } from './paths.js'
 import { pendingSummary, readPending } from './pending.js'
 import { PROFILE_MAX_CHARS, PROFILE_TEMPLATE, describeProfile, readProfile, resolveProfilePath, writeProfile } from './profile.js'
@@ -115,11 +118,38 @@ function modelFromArgs(args) {
 }
 
 /**
+ * Read one numeric setting, or throw with a message the page can show.
+ *
+ * The page sends what the user typed; the Host is the one place that decides
+ * the range, so an out-of-range value is a visible error and not a silently
+ * resized one.
+ */
+function limitValue(args, key, fallback) {
+  const range = GLOBAL_LIMITS[key]
+  if (args[key] === undefined || args[key] === null || args[key] === '') return fallback
+  const number = Number(args[key])
+  if (!Number.isFinite(number) || !Number.isInteger(number)) throw new Error(`${key} 必须是整数`)
+  if (number < range.min || number > range.max) {
+    throw new Error(`${key} 必须在 ${range.min}–${range.max} 之间`)
+  }
+  return number
+}
+
+/**
  * @returns {Map<string, (args: object) => Promise<object>>}
  */
-export function createHostApi({ ctx, config, entry, logger }) {
+export function createHostApi({ ctx, config, entry, logger, store }) {
   const handlers = new Map()
   const profilePath = resolveProfilePath(config)
+  // One shared handle, created on first use: a page that never opens the global
+  // tab never opens the database file.
+  let sharedStore = store
+  const globalStore = () => {
+    if (sharedStore === undefined) {
+      sharedStore = createGlobalStore({ path: resolveGlobalDbPath(config), logger })
+    }
+    return sharedStore
+  }
 
   const handle = (method, run) => {
     handlers.set(method, async (args) => {
@@ -378,6 +408,111 @@ export function createHostApi({ ctx, config, entry, logger }) {
       return next
     })
     return { saved: true, route, restarting: true }
+  })
+
+  /**
+   * The global memory tab: database state, stored summaries, digest, settings.
+   *
+   * Every field is JSON-safe and bounded; the page never sees a full archive.
+   */
+  handle('globalMemory', async () => {
+    const db = globalStore()
+    const model = modelSummary(config)
+    const rows = db.available ? db.listProjects({ limit: GLOBAL_LIMITS.recentProjects.max }) : []
+    const digest = db.available ? db.readDigest() : undefined
+    return {
+      path: db.path,
+      available: db.available === true,
+      problem: db.problem ?? null,
+      enabled: config.globalMemoryEnabled !== false,
+      inject: config.injectGlobalSummary === true,
+      summaryChars: config.globalSummaryChars,
+      digestChars: config.globalDigestChars,
+      recentProjects: config.globalRecentProjects,
+      limits: GLOBAL_LIMITS,
+      model: { ready: model.ready, label: model.label, problem: model.problem, mergeEnabled: model.mergeEnabled },
+      writable: Boolean(findEntry()) && editor() !== undefined,
+      entryId: findEntry()?.options?.id ?? null,
+      projects: rows.map(row => ({
+        root: row.root,
+        title: row.title,
+        summary: row.summary,
+        chars: row.summaryChars,
+        route: row.route ?? 'model',
+        sourceAsOf: row.sourceAsOf ?? null,
+        updatedAt: row.updatedAt,
+      })),
+      digest: digest === undefined
+        ? null
+        : {
+          body: digest.body,
+          chars: digest.chars,
+          projectCount: digest.projectCount,
+          updatedAt: digest.updatedAt,
+        },
+    }
+  })
+
+  handle('saveGlobalMemory', async (args) => {
+    const editorService = editor()
+    const target = findEntry()
+    if (!target || editorService === undefined) {
+      throw new Error('这个插件不是从 profile 配置加载的，设置页无法保存配置')
+    }
+    const inject = args.inject === true
+    const summaryChars = limitValue(args, 'summaryChars', config.globalSummaryChars)
+    const digestChars = limitValue(args, 'digestChars', config.globalDigestChars)
+    const recentProjects = limitValue(args, 'recentProjects', config.globalRecentProjects)
+    await editorService.edit(target, current => {
+      const next = { ...(current ?? {}) }
+      next.injectGlobalSummary = inject
+      next.globalSummaryChars = summaryChars
+      next.globalDigestChars = digestChars
+      next.globalRecentProjects = recentProjects
+      return next
+    })
+    return { saved: true, restarting: true, inject, summaryChars, digestChars, recentProjects }
+  })
+
+  /**
+   * Rebuild now instead of waiting for the next fold: one project's summary, or
+   * only the digest from the summaries already stored.
+   */
+  handle('refreshGlobalMemory', async (args) => {
+    if (config.globalMemoryEnabled === false) {
+      throw new Error('配置里已关闭全局记忆（globalMemoryEnabled=false），不会写入数据库')
+    }
+    const db = globalStore()
+    if (db.available !== true) throw new Error(`全局记忆数据库不可用：${db.problem ?? 'sqlite-unavailable'}`)
+    const caller = createModelCaller({ config, ctx })
+    const digestOnly = args.digestOnly === true
+    if (digestOnly) {
+      const result = await rebuildGlobalDigest({ config, caller, store: db, logger, force: true })
+      return { ...result, digestOnly: true, modelUsed: caller.ready === true }
+    }
+    const projects = projectList({ ctx, config })
+    const root = requireProject(projects, args.projectRoot)
+    const result = await refreshGlobalMemory({ projectRoot: root, config, caller, store: db, logger, force: true })
+    return { ...result, root, modelUsed: caller.ready === true }
+  })
+
+  handle('removeGlobalProject', async (args) => {
+    if (config.globalMemoryEnabled === false) {
+      throw new Error('配置里已关闭全局记忆（globalMemoryEnabled=false），数据库不会被改动')
+    }
+    const db = globalStore()
+    if (db.available !== true) throw new Error('全局记忆数据库不可用')
+    const root = normalizeRoot(args.projectRoot)
+    if (root === undefined) throw new Error('缺少要删除的项目')
+    const removed = db.removeProject(root)
+    const digest = await rebuildGlobalDigest({
+      config,
+      caller: createModelCaller({ config, ctx }),
+      store: db,
+      logger,
+      force: true,
+    })
+    return { removed, digest: digest.status }
   })
 
   return handlers

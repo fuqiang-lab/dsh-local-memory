@@ -6,7 +6,9 @@
 #   「记住…」        → append an explicit record to .pending.jsonl
 #   agent/created   → create .agents/README.md + memory/, pin the session day/root
 #   idle/maxTurns   → merge pending turns into the day file, then fold finished days
-#   system prompt   → one pointer line to memory/project.md
+#   fold landed     → refresh the project summary in the global SQLite database
+#   system prompt   → one pointer line to memory/project.md (+ the global digest,
+#                     only when injectGlobalSummary is on)
 #   tools           → memory_read / memory_status
 #
 # The model is optional. Without `model`, or without `egressAcknowledged: true`,
@@ -22,7 +24,9 @@
 #     model: your-model
 #
 # `egressAcknowledged` is the explicit consent that merges send the current
-# segment, pending turns, and the digest to that provider.
+# segment, pending turns, and the digest to that provider. The global memory
+# database uses the same model and the same consent: without them it stores a
+# local excerpt and never calls the model.
 - insert:
     - id: memory-local
       name: "@fqiang/dsh-local-memory"
@@ -41,6 +45,20 @@
         readPointer: true
         # userProfilePath: null = $DSH_HOME/memory/user.md; the settings page edits it.
         userProfilePath: null
+        # --- Global memory: one SQLite file shared by every project ---
+        # Stores a bounded summary per project plus a digest of the most recent ones.
+        globalMemoryEnabled: true
+        # null = $DSH_HOME/memory/global-memory.db
+        globalMemoryPath: null
+        # Character cap for one project's summary (50-4000).
+        globalSummaryChars: 500
+        # Character cap for the rolled-up digest that may enter the system prompt.
+        globalDigestChars: 600
+        # How many of the most recent projects the digest folds in (1-50).
+        globalRecentProjects: 5
+        # Off by default: the digest describes other projects, so injecting it is
+        # an explicit choice. The settings page has the same switch.
+        injectGlobalSummary: false
         skipSubagents: true
         # export = keep the archive out of git; commit = explicit opt-in
         gitMode: export

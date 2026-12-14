@@ -29,6 +29,13 @@ export const DEFAULTS = Object.freeze({
   acceptSecretsInGit: false,
   readPointer: true,
   userProfilePath: null,
+  // Global memory: one SQLite file outside every project (see global-store.js).
+  globalMemoryEnabled: true,
+  globalMemoryPath: null,
+  globalSummaryChars: 500,
+  globalDigestChars: 600,
+  globalRecentProjects: 5,
+  injectGlobalSummary: false,
   redaction: 'off',
   excludePatterns: [],
   dailyCallBudget: 50,
@@ -55,6 +62,19 @@ function positiveInteger(value, fallback) {
   if (!Number.isFinite(number) || number <= 0) return fallback
   return Math.floor(number)
 }
+
+/** A positive integer kept inside an inclusive range, so a typo cannot explode a prompt. */
+function clampedInteger(value, fallback, min, max) {
+  const number = Number(value)
+  if (!Number.isFinite(number) || number <= 0) return fallback
+  return Math.min(max, Math.max(min, Math.floor(number)))
+}
+
+export const GLOBAL_LIMITS = Object.freeze({
+  summaryChars: { min: 50, max: 4_000 },
+  digestChars: { min: 100, max: 6_000 },
+  recentProjects: { min: 1, max: 50 },
+})
 
 /**
  * @param {object|undefined} raw the bundle row's `config`
@@ -88,6 +108,13 @@ export function resolveConfig(raw) {
     config.userProfilePath = null
   }
   if (config.userProfilePath === '') config.userProfilePath = null
+  if (config.globalMemoryPath !== null && typeof config.globalMemoryPath !== 'string') {
+    warnings.push('globalMemoryPath must be a string or null; using the default location')
+    config.globalMemoryPath = null
+  }
+  if (config.globalMemoryPath === '') config.globalMemoryPath = null
+  config.globalMemoryEnabled = config.globalMemoryEnabled !== false
+  config.injectGlobalSummary = config.injectGlobalSummary === true
 
   if (config.mergeEnabled !== true && config.mergeEnabled !== false && config.mergeEnabled !== 'auto') {
     warnings.push('mergeEnabled must be true, false, or "auto"; using "auto"')
@@ -126,6 +153,25 @@ export function resolveConfig(raw) {
   ]) {
     config[key] = positiveInteger(config[key], DEFAULTS[key])
   }
+
+  config.globalSummaryChars = clampedInteger(
+    config.globalSummaryChars,
+    DEFAULTS.globalSummaryChars,
+    GLOBAL_LIMITS.summaryChars.min,
+    GLOBAL_LIMITS.summaryChars.max,
+  )
+  config.globalDigestChars = clampedInteger(
+    config.globalDigestChars,
+    DEFAULTS.globalDigestChars,
+    GLOBAL_LIMITS.digestChars.min,
+    GLOBAL_LIMITS.digestChars.max,
+  )
+  config.globalRecentProjects = clampedInteger(
+    config.globalRecentProjects,
+    DEFAULTS.globalRecentProjects,
+    GLOBAL_LIMITS.recentProjects.min,
+    GLOBAL_LIMITS.recentProjects.max,
+  )
 
   config.generator = GENERATOR
   config.schema = SCHEMA

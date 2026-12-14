@@ -11,7 +11,7 @@ import path from 'node:path'
 import { ensureDirSync, writeFileAtomicSync } from './fsx.js'
 
 export const SCHEMA = 1
-export const GENERATOR = 'dsh-local-memory/0.3.0'
+export const GENERATOR = 'dsh-local-memory/0.4.1'
 
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/
 

@@ -131,7 +131,7 @@ export function readMemory({ projectRoot, relPath, maxChars = 60_000 }) {
 }
 
 /** Everything `memory_status` reports; never throws for a missing archive. */
-export function memoryStatus({ projectRoot, config, model, scheduler }) {
+export function memoryStatus({ projectRoot, config, model, scheduler, global }) {
   const paths = archivePaths(projectRoot)
   const overview = archiveOverview(paths)
   const pending = readPending(paths)
@@ -161,8 +161,10 @@ export function memoryStatus({ projectRoot, config, model, scheduler }) {
       modelConfigured: model?.configured ?? (config.model !== null && config.model !== undefined),
       gitMode: config.gitMode,
       readPointer: config.readPointer,
+      injectGlobalSummary: config.injectGlobalSummary === true,
     },
     model: model ?? null,
+    global: global ?? null,
     scheduler: scheduler ?? null,
     schema: 1,
   }

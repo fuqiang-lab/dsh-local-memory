@@ -22,6 +22,8 @@ import path from 'node:path'
 import { appendPending, clearPending, pendingId, readPending, recoverEmergency } from './src/pending.js'
 import { buildExplicitRecord, buildPartialRecord, buildTurnRecords } from './src/capture.js'
 import { resolveConfig } from './src/config.js'
+import { createGlobalStore, resolveGlobalDbPath } from './src/global-store.js'
+import { describeDigest, refreshGlobalMemory, rebuildGlobalDigest } from './src/global-summary.js'
 import { ensureLayout, archivePaths, resolveProjectRoot } from './src/paths.js'
 import { readMemory, memoryStatus } from './src/reader.js'
 import { noteJournal, pinSession, readState } from './src/state.js'
@@ -59,12 +61,31 @@ export function createRuntime({
   logger = console,
   now = () => new Date(),
   caller = createModelCaller({ config, ctx }),
+  store = createGlobalStore({ path: resolveGlobalDbPath(config), logger }),
 }) {
   const pinned = new Map()
   const warned = new Set()
   const recovered = new Set()
   let disposed = false
-  const scheduler = createMergeScheduler({ config, caller, logger, now })
+
+  /** Refresh the shared global memory for one project; never throws. */
+  const refreshGlobal = async ({ projectRoot, force = false, signal }) => {
+    if (config.globalMemoryEnabled === false) return { status: 'disabled' }
+    try {
+      return await refreshGlobalMemory({ projectRoot, config, caller, store, signal, now, logger, force })
+    } catch (error) {
+      warnOnce('global', 'global memory refresh failed', error)
+      return { status: 'error', error: errorMessage(error) }
+    }
+  }
+
+  const scheduler = createMergeScheduler({
+    config,
+    caller,
+    logger,
+    now,
+    afterFold: ({ projectRoot, signal }) => refreshGlobal({ projectRoot, signal }),
+  })
 
   const warnOnce = (code, message, error) => {
     if (warned.has(code)) return
@@ -288,6 +309,29 @@ export function createRuntime({
     return { status: 'ignored' }
   }
 
+  /** Projects already considered for adoption in this process. */
+  const adopted = new Set()
+
+  /**
+   * Give an existing project a global summary the first time it is opened.
+   *
+   * A project whose `project.md` predates global memory (or whose install just
+   * upgraded) would otherwise wait for the next fold to appear in the digest.
+   * One check per project per process, and only when the table has no row.
+   */
+  const adoptGlobal = archive => {
+    if (config.globalMemoryEnabled === false || store === undefined) return
+    if (adopted.has(archive.root)) return
+    adopted.add(archive.root)
+    try {
+      if (!fs.existsSync(archive.paths.projectFile)) return
+      if (store.getProject(archive.root) !== undefined) return
+      void refreshGlobal({ projectRoot: archive.root })
+    } catch (error) {
+      warnOnce('global-adopt', 'could not adopt the project into global memory', error)
+    }
+  }
+
   /** `agent/created` entry point: prepare the layout, then merge leftovers off-path. */
   const onAgentCreated = ({ agent, source }) => {
     if (disposed || !config.enabled) return { status: 'skipped' }
@@ -296,6 +340,7 @@ export function createRuntime({
     if (config.skipSubagents && isSubagent(session)) return { status: 'skipped-subagent' }
     try {
       const archive = ensureArchive(session)
+      adoptGlobal(archive)
       if (caller.ready) {
         void scheduler.catchUp({
           projectRoot: archive.root,
@@ -330,6 +375,54 @@ export function createRuntime({
     ].join('\n')
   }
 
+  /**
+   * The global digest text a session may see, or '' when injection is off.
+   *
+   * Read per prompt assembly: a digest refreshed by a background fold becomes
+   * visible without a restart, and a disabled switch costs one boolean check.
+   * A missing file short-circuits too: assembling a prompt must not create it.
+   */
+  const globalPromptText = () => {
+    if (config.injectGlobalSummary !== true || config.globalMemoryEnabled === false) return ''
+    if (store.exists !== true) return ''
+    try {
+      return describeDigest({ digest: store.readDigest(), language: config.language })
+    } catch (error) {
+      warnOnce('global-read', 'could not read the global memory digest', error)
+      return ''
+    }
+  }
+
+  /** What `memory_status` reports about the shared database; never creates it. */
+  const globalStatus = () => {
+    if (store === undefined) return { available: false }
+    const shared = {
+      path: store.path,
+      inject: config.injectGlobalSummary === true,
+      recentProjects: config.globalRecentProjects,
+      summaryChars: config.globalSummaryChars,
+      digestChars: config.globalDigestChars,
+    }
+    if (store.sqliteAvailable !== true) {
+      return { ...shared, available: false, problem: 'sqlite-unavailable', projects: 0, digest: null }
+    }
+    // A read tool must not create the database as a side effect of asking.
+    if (store.exists !== true) {
+      return { ...shared, available: true, created: false, problem: null, projects: 0, digest: null }
+    }
+    const digest = store.readDigest()
+    return {
+      ...shared,
+      available: store.available === true,
+      created: true,
+      problem: store.problem ?? null,
+      projects: store.countProjects(),
+      digest: digest === undefined
+        ? null
+        : { chars: digest.chars, projectCount: digest.projectCount, updatedAt: digest.updatedAt },
+    }
+  }
+
   const readForAgent = (agent, args = {}) => {
     const session = agent?.session
     if (session === undefined || session === null) throw new Error('memory_read requires an agent session')
@@ -357,6 +450,7 @@ export function createRuntime({
       config,
       model: modelInfo(),
       scheduler: scheduler.status(),
+      global: globalStatus(),
     })
   }
 
@@ -364,12 +458,19 @@ export function createRuntime({
     config,
     caller,
     scheduler,
+    store,
     ensureArchive,
     journalTurn,
     journalExplicit,
     onSessionEvent,
     onAgentCreated,
     pointerForSession,
+    globalPromptText,
+    globalStatus,
+    refreshGlobal,
+    rebuildGlobalDigest: ({ session, force = false, digestOnly = false } = {}) => (digestOnly
+      ? rebuildGlobalDigest({ config, caller, store, now, logger, force })
+      : refreshGlobal({ projectRoot: session === undefined ? process.cwd() : rootForSession(session), force })),
     readForAgent,
     statusForAgent,
     mergeNow: ({ session, day, heading }) => scheduler.runNow({
@@ -386,6 +487,7 @@ export function createRuntime({
       for (const timer of completionTimers) clearTimeout(timer)
       completionTimers.clear()
       scheduler.dispose()
+      store?.close()
     },
   }
 }
@@ -405,7 +507,11 @@ export function apply(ctx, rawConfig) {
     return
   }
 
-  const runtime = createRuntime({ ctx, config, logger })
+  // One shared database per process: the runtime summarizes into it after a
+  // fold, the settings page reads and rebuilds from it, and a new session may
+  // see its digest. It is opened lazily, so a disabled switch never touches disk.
+  const store = createGlobalStore({ path: resolveGlobalDbPath(config), logger })
+  const runtime = createRuntime({ ctx, config, logger, store })
   const disposers = []
 
   let settingsEntry
@@ -422,6 +528,7 @@ export function apply(ctx, rawConfig) {
     config,
     entry: settingsEntry,
     logger,
+    store,
   })
   // Register on a child context that waits for `webServer`. On a cold boot the
   // memory plugin can activate before the web server's fiber is ACTIVE; calling
@@ -477,6 +584,22 @@ export function apply(ctx, rawConfig) {
       if (typeof dispose === 'function') disposers.push(dispose)
     } catch (error) {
       logger.warn?.(`memory-local: pointer section unavailable: ${errorMessage(error)}`)
+    }
+  }
+
+  // The global memory digest is a second prompt section, off by default: it
+  // describes *other* projects, so turning it on is an explicit choice.
+  if (typeof ctx.systemPrompt?.section === 'function' && config.injectGlobalSummary === true) {
+    try {
+      const dispose = ctx.systemPrompt.section({
+        name: 'memory-local:global',
+        order: 690,
+        interpolate: false,
+        text: () => runtime.globalPromptText(),
+      })
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (error) {
+      logger.warn?.(`memory-local: global memory section unavailable: ${errorMessage(error)}`)
     }
   }
 
