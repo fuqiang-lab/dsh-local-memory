@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 
 import { readTextSync, writeFileAtomicSync } from './fsx.js'
+import { acquireLockSync } from './lock.js'
 import { rfc3339Local } from './time.js'
 
 const MAX_SESSIONS = 1_000
@@ -72,24 +73,69 @@ export function writeState(paths, state) {
 }
 
 /**
+ * Read-modify-write one piece of state under `.state.lock`.
+ *
+ * Three writers touch this file from different paths — the synchronous turn
+ * handler, the merge, and the fold — so an unlocked read-modify-write loses
+ * whichever update landed in between (a lost `start_day` moves a session to
+ * another day file; a lost `folded` entry folds the day twice). The lock is
+ * short-lived and best-effort: if it stays busy past `timeoutMs` the write
+ * still happens, because state is disposable and a dropped update is worse.
+ *
+ * @param {(state: object) => object|void} mutate changes `state` in place, or
+ *   returns the state to write
+ * @returns {object} the state that was written
+ */
+export function updateState(paths, mutate, { timeoutMs = 2_000 } = {}) {
+  let lock
+  try {
+    lock = acquireLockSync(paths.stateLock, {
+      operation: 'state',
+      timeoutMs,
+      staleMs: 30_000,
+      retryMs: 20,
+      leaseMs: 60_000,
+    })
+  } catch {
+    lock = undefined
+  }
+  try {
+    const state = readState(paths)
+    const returned = mutate(state)
+    const next = returned === undefined || returned === null ? state : returned
+    writeState(paths, next)
+    return next
+  } finally {
+    lock?.release()
+  }
+}
+
+/** Model calls already spent on one local day. */
+export function usageForDay(state, day) {
+  return Number(state?.usage?.[day]?.calls ?? 0)
+}
+
+/**
  * Pin a session's start day, heading, and project root the first time it is seen.
  *
  * `start_day` and `heading` never change afterwards: the day decides which file
  * the session's turns belong to, and the heading is the address used in every
  * later segment replacement.
  */
-export function pinSession(paths, { sessionId, day, heading, projectRoot, now = new Date() }) {
-  const state = readState(paths)
-  const existing = state.sessions[sessionId] ?? {}
-  const record = {
-    start_day: existing.start_day ?? day,
-    heading: existing.heading ?? heading,
-    project_root: existing.project_root ?? projectRoot,
-    last_seen: rfc3339Local(now),
-  }
-  const created = existing.start_day === undefined
-  state.sessions[sessionId] = record
-  writeState(paths, state)
+export function pinSession(paths, { sessionId, day, heading, projectRoot, now = new Date() }, { timeoutMs } = {}) {
+  let created = false
+  let record
+  const state = updateState(paths, current => {
+    const existing = current.sessions[sessionId] ?? {}
+    record = {
+      start_day: existing.start_day ?? day,
+      heading: existing.heading ?? heading,
+      project_root: existing.project_root ?? projectRoot,
+      last_seen: rfc3339Local(now),
+    }
+    created = existing.start_day === undefined
+    current.sessions[sessionId] = record
+  }, { timeoutMs })
   return { record, created, state }
 }
 
@@ -99,22 +145,23 @@ export function sessionRecord(paths, sessionId) {
 }
 
 /** Record the outcome of one journal append for the status surface. */
-export function noteJournal(paths, { sessionId, day, heading, turns, status, now = new Date() }) {
-  const state = readState(paths)
-  state.last_journal = {
-    at: rfc3339Local(now),
-    session_id: sessionId,
-    day,
-    turns,
-    status,
-  }
-  const existing = state.sessions[sessionId]
-  state.sessions[sessionId] = {
-    ...(existing ?? {
-      start_day: day,
-      heading: typeof heading === 'string' && heading.length > 0 ? heading : sessionId,
-    }),
-    last_seen: rfc3339Local(now),
-  }
-  writeState(paths, state)
+export function noteJournal(paths, { sessionId, day, heading, turns, status, now = new Date() }, { timeoutMs } = {}) {
+  updateState(paths, state => {
+    state.last_journal = {
+      at: rfc3339Local(now),
+      session_id: sessionId,
+      day,
+      turns,
+      status,
+    }
+    const existing = state.sessions[sessionId]
+    state.sessions[sessionId] = {
+      ...(existing ?? {
+        start_day: day,
+        heading: typeof heading === 'string' && heading.length > 0 ? heading : sessionId,
+      }),
+      last_seen: rfc3339Local(now),
+    }
+  }, { timeoutMs })
 }
+

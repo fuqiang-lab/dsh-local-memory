@@ -22,9 +22,9 @@ export const DEFAULTS = Object.freeze({
   timeoutMs: 180_000,
   language: 'zh',
   skipSubagents: true,
-  journalBeforeClose: false,
   catchUpLimit: 3,
   historyKeep: 10,
+  historyMaxFiles: 2_000,
   gitMode: 'export',
   acceptSecretsInGit: false,
   readPointer: true,
@@ -36,13 +36,10 @@ export const DEFAULTS = Object.freeze({
   globalDigestChars: 600,
   globalRecentProjects: 5,
   injectGlobalSummary: false,
-  redaction: 'off',
-  excludePatterns: [],
   dailyCallBudget: 50,
   maxSegmentChars: 6_000,
   maxProjectChars: 6_000,
   maxPromptChars: 24_000,
-  maxOutputChars: 6_000,
   // Journal limits from DESIGN-v2 §6.4.
   maxTurnChars: 4_000,
   maxDayChars: 262_144,
@@ -70,6 +67,10 @@ function clampedInteger(value, fallback, min, max) {
   return Math.min(max, Math.max(min, Math.floor(number)))
 }
 
+export const HISTORY_LIMITS = Object.freeze({
+  maxFiles: { min: 10, max: 100_000 },
+})
+
 export const GLOBAL_LIMITS = Object.freeze({
   summaryChars: { min: 50, max: 4_000 },
   digestChars: { min: 100, max: 6_000 },
@@ -93,7 +94,6 @@ export function resolveConfig(raw) {
   config.journalEnabled = config.journalEnabled !== false
   config.skipSubagents = config.skipSubagents !== false
   config.readPointer = config.readPointer !== false
-  config.journalBeforeClose = config.journalBeforeClose === true
   config.egressAcknowledged = config.egressAcknowledged === true
   config.acceptSecretsInGit = config.acceptSecretsInGit === true
   config.allowInsecureBaseURL = config.allowInsecureBaseURL === true
@@ -134,20 +134,10 @@ export function resolveConfig(raw) {
     config.gitMode = 'export'
   }
 
-  if (config.redaction !== 'off' && config.redaction !== 'warn' && config.redaction !== 'block') {
-    warnings.push('redaction must be "off", "warn", or "block"; using "off"')
-    config.redaction = 'off'
-  }
-
-  if (!Array.isArray(config.excludePatterns)) {
-    warnings.push('excludePatterns must be an array; ignoring it')
-    config.excludePatterns = []
-  }
-
   for (const key of [
     'idleMs', 'maxTurns', 'maxTokens', 'timeoutMs', 'catchUpLimit', 'historyKeep',
     'dailyCallBudget', 'maxSegmentChars', 'maxProjectChars', 'maxPromptChars',
-    'maxOutputChars', 'maxTurnChars', 'maxDayChars', 'maxTurnParts',
+    'maxTurnChars', 'maxDayChars', 'maxTurnParts',
     'maxMessageChars', 'maxToolSummaryChars', 'pendingLockMs', 'projectLockMs',
     'lockStaleMs', 'maxReadChars',
   ]) {
@@ -171,6 +161,14 @@ export function resolveConfig(raw) {
     DEFAULTS.globalRecentProjects,
     GLOBAL_LIMITS.recentProjects.min,
     GLOBAL_LIMITS.recentProjects.max,
+  )
+  // A ceiling on .history/ as a whole: per-session retention alone would let a
+  // long-lived archive grow with the number of sessions it ever saw.
+  config.historyMaxFiles = clampedInteger(
+    config.historyMaxFiles,
+    DEFAULTS.historyMaxFiles,
+    HISTORY_LIMITS.maxFiles.min,
+    HISTORY_LIMITS.maxFiles.max,
   )
 
   config.generator = GENERATOR

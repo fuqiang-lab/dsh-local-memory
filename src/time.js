@@ -59,6 +59,19 @@ export function utcMicros(date = new Date()) {
   return date.toISOString().replace(/\.(\d{3})Z$/, '.$1000Z')
 }
 
+/**
+ * Local, filename-safe instant: `20261213T110000123`.
+ *
+ * Used in `.history/` names so snapshots sort chronologically as text and stay
+ * comparable with the daily file's own date. Windows forbids `:` in file names,
+ * hence the compact form.
+ */
+export function stampForFile(date = new Date()) {
+  const millis = String(date.getMilliseconds()).padStart(3, '0')
+  return `${localDay(date).replace(/-/g, '')}T${pad(date.getHours())}${pad(date.getMinutes())}`
+    + `${pad(date.getSeconds())}${millis}`
+}
+
 /** Start day of a session from its durable header, falling back to now. */
 export function sessionStartDay(session, now = new Date()) {
   const raw = session?.header?.createdAt

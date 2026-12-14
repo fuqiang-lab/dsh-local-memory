@@ -24,7 +24,6 @@ const FILE_NAME = /^(project\.md|\d{4}-\d{2}-\d{2}\.md)$/
 /** Loader entry name of this plugin: the `name` in package.json, which is also its patch row's name. */
 const PACKAGE_NAME = '@fqiang/dsh-local-memory'
 const READ_LIMIT_BYTES = 512 * 1024
-const ENV_NAME = /^\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/
 const ENDPOINT_KEY_REF = 'DSH_MEMORY_LOCAL_ENDPOINT_KEY'
 
 function errorText(error) {
@@ -255,14 +254,29 @@ export function createHostApi({ ctx, config, entry, logger, store }) {
     const paths = archivePaths(root)
     const target = safeJoin(paths.memoryDir, name)
     if (target === undefined || !fs.existsSync(target)) throw new Error('文件不存在')
-    const bytes = fs.statSync(target).size
+    // `safeJoin` checks the *spelling* of the path. A symlink planted inside the
+    // archive would still resolve to any file on disk, so the real path has to be
+    // verified too — the same rule `memory_read` applies (reader.js).
+    let real
+    let realRoot
+    try {
+      real = fs.realpathSync(target)
+      realRoot = fs.realpathSync(paths.memoryDir)
+    } catch {
+      throw new Error('文件不可读')
+    }
+    if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) {
+      throw new Error('只能读取 .agents/memory 里的归档文件')
+    }
+    if (!fs.statSync(real).isFile()) throw new Error('只能读取普通文件')
+    const bytes = fs.statSync(real).size
     if (bytes > READ_LIMIT_BYTES) throw new Error('文件过大，无法在设置页中打开')
-    const text = fs.readFileSync(target, 'utf8')
+    const text = fs.readFileSync(real, 'utf8')
     return {
       name,
       text,
       chars: text.length,
-      modified: fs.statSync(target).mtime.toISOString(),
+      modified: fs.statSync(real).mtime.toISOString(),
     }
   })
 

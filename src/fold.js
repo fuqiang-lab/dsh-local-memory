@@ -13,37 +13,32 @@
  * `needs-rebuild` instead of guessing.
  */
 
-import { readDaily, readProject, writeProject } from './archive.js'
+import { readDaily, readProject, writeProjectAsync } from './archive.js'
 import { codePointLength } from './fsx.js'
 import { createHash } from 'node:crypto'
 import { listSegments } from './markdown.js'
 import { listDailyDays, archivePaths } from './paths.js'
 import { digestSystemPrompt, digestUserPrompt } from './prompts.js'
-import { readState, writeState } from './state.js'
+import { readState, updateState, usageForDay } from './state.js'
 import { localDay, rfc3339Local, yesterday, isDay } from './time.js'
 import { correctionFor, OutputError, validateModelMarkdown } from './validate.js'
 
 const TRUNCATION_MARK = '[... truncated {n} chars ...]'
 
-function todayUsage(state, today) {
-  const usage = state.usage?.[today]
-  return Number(usage?.calls ?? 0)
-}
-
 function recordUsage(paths, calls, now) {
   if (calls <= 0) return
-  const state = readState(paths)
-  const day = localDay(now)
-  const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
-  usage.calls += calls
-  state.usage[day] = usage
-  writeState(paths, state)
+  updateState(paths, state => {
+    const day = localDay(now)
+    const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
+    usage.calls += calls
+    state.usage[day] = usage
+  })
 }
 
 function noteFold(paths, entry) {
-  const state = readState(paths)
-  state.last_fold = entry
-  writeState(paths, state)
+  updateState(paths, state => {
+    state.last_fold = entry
+  })
 }
 
 function dayBlocks(day, segments) {
@@ -124,7 +119,7 @@ export async function foldProject({
     .sort()
 
   let state = readState(paths)
-  if (todayUsage(state, today) >= config.dailyCallBudget) {
+  if (usageForDay(state, today) >= config.dailyCallBudget) {
     return { status: 'budget-exhausted' }
   }
 
@@ -163,12 +158,13 @@ export async function foldProject({
       return { status: 'fold-failed', error: asked.error.code }
     }
     try {
-      writeProject(paths, {
+      await writeProjectAsync(paths, {
         body: asked.body,
         asOf: cutoff,
         now: now(),
         generator: config.generator,
         historyKeep: config.historyKeep,
+        historyMaxFiles: config.historyMaxFiles,
         maxProjectChars: config.maxProjectChars,
         projectLockMs: config.projectLockMs,
         lockStaleMs: config.lockStaleMs,
@@ -201,9 +197,14 @@ export async function foldProject({
     }
   }
   if (ledgerChanged) {
-    const keys = Object.keys(state.folded).sort().reverse().slice(0, 30)
-    state.folded = Object.fromEntries(keys.map(key => [key, state.folded[key]]))
-    writeState(paths, state)
+    state = updateState(paths, current => {
+      current.folded = current.folded ?? {}
+      for (const [day, value] of Object.entries(state.folded ?? {})) {
+        if (current.folded[day] === undefined) current.folded[day] = value
+      }
+      const keys = Object.keys(current.folded).sort().reverse().slice(0, 30)
+      current.folded = Object.fromEntries(keys.map(key => [key, current.folded[key]]))
+    })
   }
 
   const due = days.filter(day => {
@@ -218,7 +219,7 @@ export async function foldProject({
   let sawTruncation = false
 
   for (const day of due) {
-    if (todayUsage(readState(paths), today) + calls >= config.dailyCallBudget) {
+    if (usageForDay(readState(paths), today) + calls >= config.dailyCallBudget) {
       recordUsage(paths, calls, now())
       noteFold(paths, { at: rfc3339Local(now()), status: 'budget-exhausted', day, as_of: currentAsOf })
       return { status: 'budget-exhausted', asOf: currentAsOf, day }
@@ -278,12 +279,13 @@ export async function foldProject({
         break
       }
       try {
-        writeProject(paths, {
+        await writeProjectAsync(paths, {
           body: asked.body,
           asOf: isLast ? day : currentAsOf,
           now: now(),
           generator: config.generator,
           historyKeep: config.historyKeep,
+        historyMaxFiles: config.historyMaxFiles,
           maxProjectChars: config.maxProjectChars,
           projectLockMs: config.projectLockMs,
           lockStaleMs: config.lockStaleMs,
@@ -296,9 +298,9 @@ export async function foldProject({
         break
       }
       baseline = readProject(paths).text
-      const st = readState(paths)
-      st.fold_cursor = isLast ? null : { day, last_session: batch[batch.length - 1].heading }
-      writeState(paths, st)
+      updateState(paths, st => {
+        st.fold_cursor = isLast ? null : { day, last_session: batch[batch.length - 1].heading }
+      })
     }
 
     if (failed !== undefined) {
@@ -324,11 +326,11 @@ function sha256OfDay(paths, day) {
 }
 
 function markFolded(paths, day, hash) {
-  const state = readState(paths)
-  state.folded = state.folded ?? {}
-  state.folded[day] = hash
-  state.fold_cursor = null
-  const keys = Object.keys(state.folded).sort().reverse().slice(0, 30)
-  state.folded = Object.fromEntries(keys.map(key => [key, state.folded[key]]))
-  writeState(paths, state)
+  updateState(paths, state => {
+    state.folded = state.folded ?? {}
+    state.folded[day] = hash
+    state.fold_cursor = null
+    const keys = Object.keys(state.folded).sort().reverse().slice(0, 30)
+    state.folded = Object.fromEntries(keys.map(key => [key, state.folded[key]]))
+  })
 }

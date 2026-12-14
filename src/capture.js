@@ -187,6 +187,14 @@ export function splitTurnText(text, { maxChars, maxParts }) {
   }
 
   for (const line of lines) {
+    // An empty line is content: it is the paragraph break the reader relies on.
+    // Dropping it would glue separate decisions into one run of lines.
+    if (line === '') {
+      if (current.length === 0) continue
+      current.push('')
+      currentChars += 1
+      continue
+    }
     let remaining = line
     while (remaining !== '') {
       const size = codePointLength(remaining)

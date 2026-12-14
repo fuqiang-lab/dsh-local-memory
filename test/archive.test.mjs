@@ -15,6 +15,7 @@ import {
 import { archivePaths, ensureLayout } from '../src/paths.js'
 import { acquireLockSync } from '../src/lock.js'
 import { listSegments } from '../src/markdown.js'
+import { resolveConfig } from '../src/config.js'
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-archive-'))
@@ -86,9 +87,10 @@ test('a second upsert replaces only its segment and snapshots the previous one',
     assert.match(daily.text, /# session-a\n\n## 决策\n- 新。/)
     assert.equal(listSegments(daily.text).find(segment => segment.heading === 'session-b').text, previousB)
 
-    const snapshot = path.join(paths.historyDir, '2026-12-13.session-a.md')
-    assert.ok(fs.existsSync(snapshot))
-    assert.match(fs.readFileSync(snapshot, 'utf8'), /# session-a\n\n## 决策\n- 旧。/)
+    const snapshots = fs.readdirSync(paths.historyDir).filter(name => name.startsWith('2026-12-13.session-a.'))
+    assert.equal(snapshots.length, 1)
+    assert.match(snapshots[0], /^2026-12-13\.session-a\.20261213T110000\d{3}\.md$/)
+    assert.match(fs.readFileSync(path.join(paths.historyDir, snapshots[0]), 'utf8'), /# session-a\n\n## 决策\n- 旧。/)
     assert.match(daily.text, /^modified: 2026-12-13T11:00:00\+08:00$/m)
   } finally {
     cleanup()
@@ -130,17 +132,98 @@ test('a day over the size limit is refused and the file is untouched', () => {
   }
 })
 
-test('history pruning keeps the newest snapshots', () => {
+test('history pruning keeps the newest versions of each session-day', () => {
+  const { paths, cleanup } = fixture()
+  try {
+    const write = (name, mtimeMs) => {
+      const file = path.join(paths.historyDir, name)
+      fs.writeFileSync(file, 'x')
+      const stamp = new Date(mtimeMs)
+      fs.utimesSync(file, stamp, stamp)
+    }
+    const base = Date.now() - 60_000
+    for (let index = 0; index < 5; index += 1) {
+      write(`2026-12-13.session-a.20261213T10000${index}000.md`, base + index * 1000)
+    }
+    for (let index = 0; index < 2; index += 1) {
+      write(`2026-12-13.session-b.20261213T11000${index}000.md`, base + index * 1000)
+    }
+    assert.equal(pruneHistory(paths, 2), 3)
+    const left = fs.readdirSync(paths.historyDir).sort()
+    assert.deepEqual(left, [
+      '2026-12-13.session-a.20261213T100003000.md',
+      '2026-12-13.session-a.20261213T100004000.md',
+      '2026-12-13.session-b.20261213T110000000.md',
+      '2026-12-13.session-b.20261213T110001000.md',
+    ])
+  } finally {
+    cleanup()
+  }
+})
+
+test('history pruning applies a global ceiling and still drops legacy names', () => {
   const { paths, cleanup } = fixture()
   try {
     for (let index = 0; index < 5; index += 1) {
-      const file = path.join(paths.historyDir, `old-${index}.md`)
+      const file = path.join(paths.historyDir, `legacy-${index}.md`)
       fs.writeFileSync(file, 'x')
       const stamp = new Date(Date.now() - (10 - index) * 1000)
       fs.utimesSync(file, stamp, stamp)
     }
-    assert.equal(pruneHistory(paths, 2), 3)
+    assert.equal(pruneHistory(paths, 2, { maxFiles: 2 }), 3)
     assert.equal(fs.readdirSync(paths.historyDir).length, 2)
+  } finally {
+    cleanup()
+  }
+})
+
+test('writes inside the same millisecond keep every snapshot', () => {
+  const { paths, cleanup } = fixture()
+  try {
+    const day = '2026-12-13'
+    const now = new Date('2026-12-13T10:00:00.500+08:00')
+    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 一。', now })
+    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 二。', now })
+    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 三。', now })
+    const snapshots = fs.readdirSync(paths.historyDir).sort()
+    assert.equal(snapshots.length, 2, 'the second write does not overwrite the first')
+    assert.ok(snapshots.every(name => /^2026-12-13\.session-a\.20261213T100000500(-\d+)?\.md$/.test(name)))
+    const bodies = snapshots.map(name => fs.readFileSync(path.join(paths.historyDir, name), 'utf8'))
+    assert.ok(bodies.some(body => body.includes('- 一。')), 'the first revision is kept')
+    assert.ok(bodies.some(body => body.includes('- 二。')), 'the second revision is kept')
+  } finally {
+    cleanup()
+  }
+})
+
+test('the configured history ceiling bounds the whole .history directory', () => {
+  const { paths, cleanup } = fixture()
+  try {
+    const day = '2026-12-13'
+    // keep=10 per session, but only 10 files may survive in total (the config minimum)
+    for (let index = 0; index < 4; index += 1) {
+      upsertSegment(paths, {
+        ...OPTIONS,
+        day,
+        heading: `session-${index}`,
+        body: `## 决策\n- 第 ${index} 个会话。`,
+        now: new Date(2026, 11, 13, 9, index, 0),
+        historyMaxFiles: 10,
+      })
+      upsertSegment(paths, {
+        ...OPTIONS,
+        day,
+        heading: `session-${index}`,
+        body: `## 决策\n- 第 ${index} 个会话（改）。`,
+        now: new Date(2026, 11, 13, 9, index, 30),
+        historyMaxFiles: 10,
+      })
+    }
+    assert.ok(fs.readdirSync(paths.historyDir).length <= 10, 'the global ceiling bounded the directory')
+    const config = resolveConfig({ historyMaxFiles: 2_000 })
+    assert.equal(config.config.historyMaxFiles, 2_000)
+    assert.equal(resolveConfig({ historyMaxFiles: 1 }).config.historyMaxFiles, 10, 'clamped to the minimum')
+    assert.equal(resolveConfig({ historyMaxFiles: 999_999 }).config.historyMaxFiles, 100_000, 'clamped to the maximum')
   } finally {
     cleanup()
   }
@@ -204,9 +287,10 @@ test('writeProject creates, updates as_of, and snapshots the previous version', 
     project = readProject(paths)
     assert.equal(project.asOf, '2026-12-13')
     assert.match(project.body, /更新后/)
-    const snapshot = path.join(paths.historyDir, 'project.2026-12-13.md')
-    assert.ok(fs.existsSync(snapshot))
-    assert.match(fs.readFileSync(snapshot, 'utf8'), /测试项目/)
+    const snapshots = fs.readdirSync(paths.historyDir).filter(name => name.startsWith('project.'))
+    assert.equal(snapshots.length, 1)
+    assert.match(snapshots[0], /^project\.20261213T100000\d{3}\.md$/)
+    assert.match(fs.readFileSync(path.join(paths.historyDir, snapshots[0]), 'utf8'), /测试项目/)
 
     assert.throws(() => writeProject(paths, {
       generator: 'test/0.1.0',

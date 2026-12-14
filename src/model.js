@@ -52,6 +52,9 @@ export function baseURLProblem(baseURL, { allowInsecureBaseURL = false } = {}) {
   } catch {
     return 'base-url-invalid'
   }
+  // Credentials in the URL would be echoed by `modelLabel` into logs and status
+  // surfaces. A key belongs in `apiKeyRef`, where it is never read back.
+  if (url.username !== '' || url.password !== '') return 'base-url-credentials'
   const insecureHttp = url.protocol === 'http:'
   const allowed = insecureHttp && allowInsecureBaseURL === true && isLocalOrPrivateHost(url.hostname)
   if (url.protocol !== 'https:' && !allowed) {

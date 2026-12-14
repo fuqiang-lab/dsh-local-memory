@@ -16,12 +16,12 @@ import { createHash } from 'node:crypto'
 import { readDaily, readProject, upsertSegment } from './archive.js'
 import { codePointLength } from './fsx.js'
 import { splitFrontmatter } from './frontmatter.js'
-import { acquireLockSync } from './lock.js'
+import { acquireLock } from './lock.js'
 import { findSegment, segmentBytes } from './markdown.js'
 import { archivePaths } from './paths.js'
 import { clearPending, readPending } from './pending.js'
 import { mergeSystemPrompt, mergeUserPrompt, pendingBlock } from './prompts.js'
-import { readState, writeState } from './state.js'
+import { readState, updateState, usageForDay } from './state.js'
 import { localDay, rfc3339Local } from './time.js'
 import { correctionFor, OutputError, validateModelMarkdown } from './validate.js'
 
@@ -80,8 +80,9 @@ function currentSegmentBody(text, heading) {
   return body.slice(target.bodyOffset, target.end).trim()
 }
 
-function readContext(paths, { day, heading, config }) {
-  const lock = acquireLockSync(paths.lockFile, {
+async function readContext(paths, { day, heading, config }) {
+  // Awaited, not spun: this runs on the Host's event loop.
+  const lock = await acquireLock(paths.lockFile, {
     operation: 'merge-read',
     timeoutMs: config.projectLockMs,
     staleMs: config.lockStaleMs,
@@ -166,21 +167,21 @@ async function askModel({ caller, system, user, maxChars, project, signal, confi
 }
 
 function recordAttempt(paths, key, succeeded) {
-  const state = readState(paths)
-  const attempts = Number(state.attempts[key] ?? 0)
-  state.attempts[key] = succeeded ? 0 : attempts + 1
-  writeState(paths, state)
+  updateState(paths, state => {
+    const attempts = Number(state.attempts[key] ?? 0)
+    state.attempts[key] = succeeded ? 0 : attempts + 1
+  })
 }
 
 function noteMerge(paths, entry) {
   try {
-    const state = readState(paths)
-    state.last_merge = entry
-    const day = localDay(new Date(entry.at))
-    const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
-    usage.calls += Number(entry.calls ?? 0)
-    state.usage[day] = usage
-    writeState(paths, state)
+    updateState(paths, state => {
+      state.last_merge = entry
+      const day = localDay(new Date(entry.at))
+      const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
+      usage.calls += Number(entry.calls ?? 0)
+      state.usage[day] = usage
+    })
   } catch {
     // Status is disposable; a failed status write must not change the merge outcome.
   }
@@ -223,7 +224,7 @@ export async function mergeSession({
 
   let context
   try {
-    context = readContext(paths, { day, heading, config })
+    context = await readContext(paths, { day, heading, config })
   } catch (error) {
     noteMerge(paths, {
       at: rfc3339Local(now()),
@@ -247,6 +248,20 @@ export async function mergeSession({
       calls: 0,
     })
     return { status: 'input-too-large' }
+  }
+
+  // The daily budget is a cost cap on *every* model call, not only on folds:
+  // a busy session would otherwise spend it on merges alone.
+  const spent = usageForDay(readState(paths), localDay(now()))
+  if (spent >= config.dailyCallBudget) {
+    noteMerge(paths, {
+      at: rfc3339Local(now()),
+      session_id: sessionId,
+      day,
+      status: 'budget-exhausted',
+      calls: 0,
+    })
+    return { status: 'budget-exhausted', spent, budget: config.dailyCallBudget }
   }
 
   let result
@@ -294,7 +309,7 @@ export async function mergeSession({
 
   // Everything below is the write transaction; re-read under the lock so a human
   // edit or another merge cannot be silently overwritten.
-  const lock = acquireLockSync(paths.lockFile, {
+  const lock = await acquireLock(paths.lockFile, {
     operation: 'merge-write',
     timeoutMs: config.projectLockMs,
     staleMs: config.lockStaleMs,
@@ -333,6 +348,7 @@ export async function mergeSession({
       now: now(),
       generator: config.generator,
       historyKeep: config.historyKeep,
+      historyMaxFiles: config.historyMaxFiles,
       maxDayChars: config.maxDayChars,
       projectLockMs: config.projectLockMs,
       lockStaleMs: config.lockStaleMs,

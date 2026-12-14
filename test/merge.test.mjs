@@ -10,7 +10,7 @@ import { mergeSession, selectRecords } from '../src/merge.js'
 import { ModelError } from '../src/model.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
 import { appendPending, pendingId, readPending } from '../src/pending.js'
-import { readState } from '../src/state.js'
+import { readState, updateState } from '../src/state.js'
 
 const NOW = new Date('2026-12-13T12:00:00+08:00')
 const DAY = '2026-12-13'
@@ -291,6 +291,32 @@ test('a foreign project lock reports lock-busy without touching files', async ()
     const result = await merge({ root, config, caller: caller(async () => '## 决策\n- x.') })
     assert.equal(result.status, 'lock-busy')
     assert.equal(readPending(paths).records.length, 1)
+  } finally {
+    cleanup()
+  }
+})
+
+test('a spent daily budget stops the merge before any model call', async () => {
+  const { root, paths, config, cleanup } = fixture({ dailyCallBudget: 2 })
+  try {
+    appendPending(paths, [record()])
+    updateState(paths, state => {
+      state.usage['2026-12-13'] = { calls: 2, tokens: 0 }
+    })
+    let called = 0
+    const result = await merge({
+      root,
+      config,
+      caller: caller(async () => {
+        called += 1
+        return '## 决策\n- x.'
+      }),
+    })
+    assert.equal(result.status, 'budget-exhausted')
+    assert.equal(called, 0, 'no model call was made')
+    assert.equal(readPending(paths).records.length, 1, 'the turn is still pending')
+    assert.equal(readState(paths).last_merge.status, 'budget-exhausted')
+    assert.equal(readDaily(paths, DAY).exists, false)
   } finally {
     cleanup()
   }

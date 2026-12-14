@@ -76,5 +76,5 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 
 - `project.md`：当前真相；frontmatter 的 `as_of` 表示摘要折到哪一天。
 - `YYYY-MM-DD.md`：按会话开始日归档，每个 `# <sessionId>` 是一段。
-- `.pending.jsonl` / `.pending.lock` / `.pending.emergency` / `.state.json` / `.history/` / `.lock`：机器状态，删掉只丢增量与撤销。
+- `.pending.jsonl` / `.pending.lock` / `.pending.emergency` / `.state.json` / `.state.lock` / `.history/` / `.lock`：机器状态，删掉只丢增量与撤销。
 - `$DSH_HOME/memory/global-memory.db`：全局记忆（项目摘要 + 汇总）；删掉只丢全局摘要。

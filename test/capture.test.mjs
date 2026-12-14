@@ -129,6 +129,14 @@ test('long turns split into bounded parts at line boundaries', () => {
   assert.equal(parts[parts.length - 1].truncated, true)
 })
 
+test('paragraph breaks survive a split', () => {
+  const blocks = Array.from({ length: 30 }, (_, index) => `line ${index} ${'x'.repeat(18)}`)
+  const parts = splitTurnText(blocks.join('\n\n'), { maxChars: 120, maxParts: 40 })
+  assert.ok(parts.length > 1, 'the text really was split')
+  assert.ok(parts.some(part => part.text.includes('\n\n')), 'a blank line is kept, not swallowed')
+  assert.ok(parts.every(part => [...part.text].length <= 120))
+})
+
 test('a single enormous line is hard-sliced and flagged', () => {
   const parts = splitTurnText('y'.repeat(250), { maxChars: 100, maxParts: 8 })
   assert.equal(parts.length, 3)

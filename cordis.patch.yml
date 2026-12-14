@@ -9,7 +9,7 @@
 #   fold landed     → refresh the project summary in the global SQLite database
 #   system prompt   → one pointer line to memory/project.md
 #   agent/pre-step  → the global digest as a `<system-reminder>` user message,
-#                     before the user's text (only when injectGlobalSummary is on)
+#                     after the user's text (only when injectGlobalSummary is on)
 #   tools           → memory_read / memory_status
 #
 # The model is optional. Without `model`, or without `egressAcknowledged: true`,
@@ -59,7 +59,7 @@
         globalRecentProjects: 5
         # Off by default: the digest describes other projects, so injecting it is
         # an explicit choice. When on it arrives as a `<system-reminder>` user
-        # message before the user's own text, after DSH's system prompt — once per
+        # message after the user's own text and above the runtime-context snapshot — once per
         # session per digest. The settings page has the same switch.
         injectGlobalSummary: false
         skipSubagents: true

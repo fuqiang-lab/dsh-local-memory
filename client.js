@@ -96,6 +96,9 @@ window.__ModuleLoader__.load({
         baseURLHint: 'OpenAI 兼容接口，例如 https://host/v1；localhost 或内网地址的 http 需要允许本地/内网 http。',
         apiKeyRef: 'API Key',
         apiKeyHint: '直接填密钥会保存到 DSH 凭据；填 $ENV_NAME 使用环境变量。密钥本身不写入插件配置。留空表示保持当前密钥。',
+        apiKeyStored: '已保存在 DSH 凭据；留空保持不变',
+        apiKeyEnv: '环境变量已配置；留空保持不变，或填 $ENV_NAME',
+        apiKeyEmpty: '直接填密钥，或填 $ENV_NAME；留空表示无鉴权',
         allowInsecure: '允许本地/内网 http 接口',
         egress: '我确认合并会把项目文本发送给该模型',
         egressWarning: '这是数据出口确认；勾选并保存后，空闲或达到轮次上限时会自动调用模型。',
@@ -121,7 +124,7 @@ window.__ModuleLoader__.load({
         unavailableHint: '当前 Node 运行时没有 node:sqlite，或数据库文件无法打开；项目归档不受影响。',
         disabledHint: '配置里已关闭 globalMemoryEnabled',
         inject: '把全局记忆摘要作为 <system-reminder> 注入对话',
-        injectHint: '开启后，会话里第一次请求会把“最近几个项目的汇总”作为 <system-reminder> 放在用户消息之前（DSH 系统提示词之后）；摘要变化时才重新注入。保存后插件会重启以应用设置。',
+        injectHint: '开启后，会话里第一次请求会把“最近几个项目的汇总”作为 <system-reminder> 放在用户消息之后、运行上下文快照之前；摘要变化时才重新注入。保存后插件会重启以应用设置。',
         summaryChars: '单个项目摘要字数上限',
         digestChars: '注入的汇总字数上限',
         recentProjects: '参与汇总的最近项目数',
@@ -216,6 +219,9 @@ window.__ModuleLoader__.load({
         baseURLHint: 'OpenAI-compatible endpoint, e.g. https://host/v1; localhost or LAN http needs the local/LAN-http switch.',
         apiKeyRef: 'API key',
         apiKeyHint: 'A literal key is stored in DSH credentials; $ENV_NAME uses an environment variable. The key never enters the plugin config. Leave blank to keep the current key.',
+        apiKeyStored: 'Stored in DSH credentials; leave blank to keep it',
+        apiKeyEnv: 'An environment variable is configured; leave blank to keep it, or enter $ENV_NAME',
+        apiKeyEmpty: 'Enter a key, or $ENV_NAME; leave blank for no authentication',
         allowInsecure: 'Allow local/LAN http endpoint',
         egress: 'I acknowledge that merges send project text to this model',
         egressWarning: 'This is the egress consent. After saving, idle or max-turn merges call the model automatically.',
@@ -241,7 +247,7 @@ window.__ModuleLoader__.load({
         unavailableHint: 'This Node runtime has no node:sqlite, or the file cannot be opened. The project archive is unaffected.',
         disabledHint: 'globalMemoryEnabled is off in the config',
         inject: 'Inject the global memory digest as a <system-reminder>',
-        injectHint: 'When on, the first request of a session carries a digest of the most recent projects as a <system-reminder> placed before your message, after DSH’s system prompt; it is sent again only when the digest changes. Saving restarts the plugin to apply it.',
+        injectHint: 'When on, the first request of a session carries a digest of the most recent projects as a <system-reminder> placed after your message and before the runtime-context snapshot; it is sent again only when the digest changes. Saving restarts the plugin to apply it.',
         summaryChars: 'Character limit per project summary',
         digestChars: 'Character limit of the injected digest',
         recentProjects: 'Projects folded into the digest',
@@ -821,12 +827,25 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false)
       const [notice, setNotice] = React.useState(undefined)
       const [problem, setProblem] = React.useState(undefined)
+      // A reload must adopt the file's new text; an ordinary re-render must not
+      // discard what the user is typing. The flag is what tells them apart.
+      const adoptReload = React.useRef(true)
 
       React.useEffect(() => {
-        if (state.status !== 'ready' || text !== undefined) return
+        if (state.status !== 'ready') return
         const data = state.data ?? {}
-        setText(data.exists ? data.text : data.template ?? '')
+        if (text === undefined || adoptReload.current === true) {
+          adoptReload.current = false
+          setText(data.exists ? data.text : data.template ?? '')
+        }
       }, [state, text])
+
+      const reread = () => {
+        adoptReload.current = true
+        setProblem(undefined)
+        setNotice(undefined)
+        reload()
+      }
 
       if (state.status === 'loading') return jsx(Loading, { t })
       if (state.status === 'failed') return jsx(Failure, { t, error: state.error, onRetry: reload })
@@ -905,7 +924,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'dlm-button',
                 disabled: busy,
-                onClick: reload,
+                onClick: reread,
                 children: t.profile.reload,
               }),
             ],
@@ -1143,10 +1162,10 @@ window.__ModuleLoader__.load({
                     disabled: busy,
                     autoComplete: 'off',
                     placeholder: form.apiKeyKind === 'stored'
-                      ? '已保存在 DSH 凭据；留空保持不变'
+                      ? t.model.apiKeyStored
                       : form.apiKeyKind === 'env'
-                        ? '环境变量已配置；留空保持不变，或填 $ENV_NAME'
-                        : '直接填密钥，或填 $ENV_NAME；留空表示无鉴权',
+                        ? t.model.apiKeyEnv
+                        : t.model.apiKeyEmpty,
                     onChange: event => update({ apiKey: event.currentTarget.value }),
                   }),
                   jsx('p', { className: 'dlm-hint', children: t.model.apiKeyHint }),

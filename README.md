@@ -41,11 +41,11 @@ DSH session events
 - **崩溃安全的轮次日志**：`O_APPEND` + `fsync`、按 id 幂等、短锁；锁忙时落 `.pending.emergency`，断尾自动分行；清账只清本次读到的 id。
 - **显式记忆**：以“记住/请记住/remember…”开头的用户消息立即入 journal；与同一轮的 turn 文本按 message id 去重。
 - **会话定位**：`agent/created` 创建 `.agents/README.md`、`memory/`、`.history/`、按 `gitMode` 生成 `.gitignore`；会话开始日/段标题/项目根 pin 进 `.state.json`。
-- **Markdown 文件引擎**：frontmatter 解析/改写、围栏感知的标题扫描、段查找/替换、重复一级标题报错、空 body、原子写、覆盖前快照、`.history` 剪枝、项目写锁（可重入）。
+- **Markdown 文件引擎**：frontmatter 解析/改写、围栏感知的标题扫描、段查找/替换、重复一级标题报错、空 body、原子写、覆盖前快照（带时间戳、每会话保留最近 N 版）、项目写锁（可重入）。
 - **模型两路**：`provider + model` 走 DSH `llm`；`baseURL + apiKeyRef + model` 直接 POST OpenAI 兼容接口。`https` 强制，localhost/内网 http 需显式开关；不跟随重定向；key 走 `ctx.credentials` 或环境变量，日志/状态不回显。
 - **合并**：按 `complete > partial > early` 去重；有界 prompt；输出白名单/长度/空回答校验，不合规重问一次；目标段 checksum 冲突检测；快照→写段→按 id 清账→折叠。
 - **折叠**：`as_of` + 哈希账本；只折完整日；单日按段分批 + `fold_cursor`；冷启动（无 `project.md`、无完整日）用当天段建 provisional 摘要，`as_of = 昨天`；已有旧日文件却缺 `project.md` 时报 `needs-rebuild`，不猜。
-- **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后 `stalled`；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
+- **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后把 `last_merge.status` 记为 `stalled` 并等下一轮触发；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
 - **读取**：system prompt 一行绝对路径指针；`memory_read` / `memory_status`。状态含 pending、`as_of`、上次 merge/fold、模型是否 ready、调用预算，以及全局记忆库的项目数/汇总时间。
 - **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前）。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
 - **设置页**：Settings 里的“项目记忆”页，四个标签：
@@ -53,7 +53,7 @@ DSH session events
   - 用户画像：编辑共享的 `user.md`（默认 `$DSH_HOME/memory/user.md`），模板、字符上限、原子保存；
   - 模型：选择 DSH 已有 provider/model，或自定义 OpenAI 兼容接口；自定义接口可刷新 `/models` 列表后选择，保存后由 `configEditor` 写入 bundle 行并重启插件；
   - 全局记忆：注入开关、单个项目摘要字数上限、注入汇总字数上限、参与汇总的最近项目数；列出已存摘要的项目（可“重新摘要”/“移除”）、当前汇总正文与“立即重建汇总”。
-- **成本/出口**：`dailyCallBudget` 每日调用上限；`egressAcknowledged` 未确认时完全不调模型；日志只写 session/day/状态/条数。
+- **成本/出口**：`dailyCallBudget` 每日调用上限（合并与折叠都计、都受限）；`egressAcknowledged` 未确认时完全不调模型；日志只写 session/day/状态/条数。
 
 ## 存储布局
 
@@ -68,7 +68,7 @@ DSH session events
     .pending.emergency          # 锁忙落点；通常不存在
     .state.json                 # session 映射/folded 账本/用量/最近状态；可删
     .lock                       # 项目写锁（合并/折叠用）
-    .history/                   # 覆盖前快照；可删
+    .history/                   # 覆盖前快照 <day>.<session>.<stamp>.md；可删
     .gitignore                  # 由 gitMode 生成
 ```
 
@@ -190,7 +190,8 @@ egressAcknowledged: true
 | `skipSubagents` | `true` | 跳过子 Agent |
 | `gitMode` | `'export'` | `export` 不提交；`commit` 需同时 `acceptSecretsInGit: true` |
 | `language` | `'zh'` | `zh` / `en`，只影响指针与提示文案 |
-| `historyKeep` | `10` | `.history` 全局保留文件数 |
+| `historyKeep` | `10` | 每个会话/项目在 `.history` 保留的版本数 |
+| `historyMaxFiles` | `2000` | `.history` 全局文件数上限（10–100000），超出时按最旧删除 |
 | `maxTurnChars` | `4000` | 单条 pending 文本上限 |
 | `maxSegmentChars` | `6000` | 模型输出段上限 |
 | `maxProjectChars` | `6000` | `project.md` body 上限 |

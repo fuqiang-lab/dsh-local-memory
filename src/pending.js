@@ -24,6 +24,8 @@ const MAX_INDEX_BYTES = 8_000_000
 
 /** Per-file id index, invalidated when the file's size changes. */
 const indexCache = new Map()
+/** One Host may open many projects; keep the index bounded. */
+const MAX_INDEX_ENTRIES = 200
 
 function sleepSync(milliseconds) {
   const buffer = new SharedArrayBuffer(4)
@@ -90,7 +92,11 @@ function noteIndex(file, ids, { replace = false } = {}) {
   if (replace) entry.ids = new Set(ids)
   else for (const id of ids) entry.ids.add(id)
   entry.size = statSize(file)
+  indexCache.delete(file)
   indexCache.set(file, entry)
+  while (indexCache.size > MAX_INDEX_ENTRIES) {
+    indexCache.delete(indexCache.keys().next().value)
+  }
 }
 
 /**

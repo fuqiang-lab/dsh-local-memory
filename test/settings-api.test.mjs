@@ -118,6 +118,37 @@ test('files lists project.md and daily files, and file reads one', async () => {
   }
 })
 
+test('a symlinked archive file is refused instead of reading through it', async () => {
+  const { root, paths, call, cleanup } = fixture()
+  try {
+    const secret = path.join(root, 'outside-secret.md')
+    fs.writeFileSync(secret, 'TOP SECRET')
+    const link = path.join(paths.memoryDir, '2026-12-11.md')
+    try {
+      fs.symlinkSync(secret, link, 'file')
+    } catch {
+      return // A profile without symlink privilege cannot express this case.
+    }
+    const direct = await call('file', { projectRoot: root, name: '2026-12-11.md' })
+    assert.match(direct.problem, /\.agents\/memory|普通文件/)
+    assert.equal(direct.text, undefined)
+  } finally {
+    cleanup()
+  }
+})
+
+test('a directory or special file named like a day file is refused', async () => {
+  const { root, paths, call, cleanup } = fixture()
+  try {
+    fs.mkdirSync(path.join(paths.memoryDir, '2026-12-10.md'))
+    const result = await call('file', { projectRoot: root, name: '2026-12-10.md' })
+    assert.match(result.problem, /普通文件/)
+    assert.equal(result.text, undefined)
+  } finally {
+    cleanup()
+  }
+})
+
 test('an unknown project root is refused', async () => {
   const { call, cleanup } = fixture()
   try {

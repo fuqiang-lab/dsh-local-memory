@@ -11,8 +11,9 @@ import { foldProject } from './fold.js'
 import { mergeSession } from './merge.js'
 import { archivePaths } from './paths.js'
 import { readPending } from './pending.js'
-import { readState } from './state.js'
+import { readState, updateState } from './state.js'
 import { sessionHeading } from './headings.js'
+import { rfc3339Local } from './time.js'
 
 const BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000]
 /** Fold outcomes that leave `project.md` coherent enough to summarize. */
@@ -139,6 +140,22 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
   const scheduleRetry = (entry, target) => {
     if (entry.backoff >= BACKOFF_MS.length) {
       logger.warn?.(`memory-local: merge stalled for ${target.sessionId} after ${BACKOFF_MS.length} retries`)
+      // `stalled` is a state the status surface reports, not only a log line:
+      // four failures mean the pending records wait for the next turn or day.
+      try {
+        updateState(archivePaths(target.projectRoot), state => {
+          state.last_merge = {
+            ...(state.last_merge ?? {}),
+            at: rfc3339Local(now()),
+            session_id: target.sessionId,
+            day: target.day,
+            status: 'stalled',
+            calls: 0,
+          }
+        })
+      } catch {
+        // Status is disposable; the warn above already said what happened.
+      }
       return
     }
     const delay = BACKOFF_MS[entry.backoff]

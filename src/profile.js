@@ -8,7 +8,7 @@
  * profile describes the user, not one repository.
  */
 
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
@@ -81,7 +81,7 @@ export async function readProfile(path) {
   }
 }
 
-/** Replace the profile atomically; refuse instead of truncating past the limit. */
+/** Replace the profile atomically and durably; refuse instead of truncating past the limit. */
 export async function writeProfile(path, text) {
   if (typeof text !== 'string') throw new TypeError('profile text must be a string')
   if (text.length > PROFILE_MAX_CHARS) {
@@ -89,7 +89,15 @@ export async function writeProfile(path, text) {
   }
   await mkdir(dirname(path), { recursive: true })
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-  await writeFile(temp, text, 'utf8')
+  // The profile is the user's own text: it gets the same private mode as the
+  // archive and is flushed before the rename, so a crash cannot leave half of it.
+  const handle = await open(temp, 'w', 0o600)
+  try {
+    await handle.writeFile(text, 'utf8')
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
   await rename(temp, path)
   return readProfile(path)
 }

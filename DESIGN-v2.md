@@ -302,10 +302,10 @@ generator: dsh-memory-local/0.1.0
 
 ### 7.3 历史快照
 
-- 段快照：`.history/<day>.<session-slug>.md`，内容是**上一版完整段字节**（含标题）。
-- 项目快照：`.history/project.<day>.md`，内容是**上一版 project.md 完整字节**。
+- 段快照：`.history/<day>.<session-slug>.<stamp>.md`，内容是**上一版完整段字节**（含标题）；`<stamp>` 是写入时刻（本地时间 `YYYYMMDDTHHMMSSmmm`），同一毫秒内追加 `-1`、`-2`，因此每次覆盖都留下独立版本。
+- 项目快照：`.history/project.<stamp>.md`，内容是**上一版 project.md 完整字节**。
 - 写快照必须在写目标文件之前；快照写失败 → 放弃本次合并，保留 pending 与旧文件。
-- 快照后按 mtime 保留最新 `historyKeep`（默认 10）个文件；全局计数，忙日挤掉旧日期是显式代价，README 写明。
+- 快照后按「会话（`<day>.<session-slug>`）或项目」分组，每组保留最新 `historyKeep`（默认 10）版；另有 `historyMaxFiles`（默认 2000）全局上限兜底，避免长寿命归档无界增长。
 - 快照是唯一撤销手段；不提供无限历史。
 
 ---
@@ -743,7 +743,8 @@ update_hashes(days)
 | `skipSubagents` | `true` | 跳过子 Agent。 |
 | `journalBeforeClose` | `false` | 是否在 `agent/turn-stopping` 提前 journal；仍不调模型。 |
 | `catchUpLimit` | `3` | 启动补合会话数上限。 |
-| `historyKeep` | `10` | `.history` 全局文件数上限。 |
+| `historyKeep` | `10` | `.history` 中每个会话/项目保留的版本数。 |
+| `historyMaxFiles` | `2000` | `.history` 全局文件数上限。 |
 | `gitMode` | `'export'` | `export` / `commit`。 |
 | `acceptSecretsInGit` | `false` | commit 模式必须显式确认。 |
 | `readPointer` | `true` | 是否注入 system prompt 指针。 |

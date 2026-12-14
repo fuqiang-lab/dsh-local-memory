@@ -11,7 +11,7 @@ import path from 'node:path'
 import { ensureDirSync, writeFileAtomicSync } from './fsx.js'
 
 export const SCHEMA = 1
-export const GENERATOR = 'dsh-local-memory/0.4.3'
+export const GENERATOR = 'dsh-local-memory/0.4.4'
 
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/
 
@@ -56,6 +56,7 @@ export function archivePaths(projectRoot) {
     pendingLock: path.join(memoryDir, '.pending.lock'),
     pendingEmergency: path.join(memoryDir, '.pending.emergency'),
     stateFile: path.join(memoryDir, '.state.json'),
+    stateLock: path.join(memoryDir, '.state.lock'),
     lockFile: path.join(memoryDir, '.lock'),
     gitignoreFile: path.join(memoryDir, '.gitignore'),
     readmeFile: path.join(agentsDir, 'README.md'),
@@ -95,6 +96,7 @@ const COMMIT_GITIGNORE = [
   '.pending.lock',
   '.pending.emergency',
   '.state.json',
+  '.state.lock',
   '.lock',
   '',
 ].join('\n')
@@ -168,6 +170,7 @@ export function readmeTemplate() {
     '- `memory/.pending.lock` —— journal 短锁',
     '- `memory/.pending.emergency` —— 锁忙时的临时落点（通常不存在）',
     '- `memory/.state.json` —— 哈希账本、折入游标、用量',
+    '- `memory/.state.lock` —— `.state.json` 的短锁',
     '- `memory/.history/` —— 上一版快照',
     '- `memory/.lock` —— 写锁（确认无写者时可删）',
     '',

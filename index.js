@@ -46,6 +46,19 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error ?? 'unknown error')
 }
 
+/**
+ * A tool failure the model can act on.
+ *
+ * The harness surfaces `name`/`code` on a tool result; a bare `Error` reaches the
+ * transcript as an anonymous failure, so these two checks carry their own code.
+ */
+function noSessionError(tool) {
+  const error = new Error(`${tool} requires an agent session`)
+  error.name = 'MemoryToolError'
+  error.code = 'MEMORY_NO_SESSION'
+  return error
+}
+
 function isSubagent(session) {
   return session?.header?.origin === 'subagent'
 }
@@ -158,7 +171,7 @@ export function createRuntime({
       heading = stored.heading
     } else {
       heading = sessionHeading(id)
-      pinSession(paths, { sessionId: id, day, heading, projectRoot: root, now: moment })
+      pinSession(paths, { sessionId: id, day, heading, projectRoot: root, now: moment }, { timeoutMs: config.pendingLockMs })
     }
 
     if (!recovered.has(root)) {
@@ -253,7 +266,7 @@ export function createRuntime({
           turns: count,
           status: result.status,
           now: now(),
-        })
+        }, { timeoutMs: config.pendingLockMs })
       } catch (error) {
         warnOnce('state', 'could not update memory state', error)
       }
@@ -505,7 +518,7 @@ export function createRuntime({
 
   const readForAgent = (agent, args = {}) => {
     const session = agent?.session
-    if (session === undefined || session === null) throw new Error('memory_read requires an agent session')
+    if (session === undefined || session === null) throw noSessionError('memory_read')
     return readMemory({
       projectRoot: rootForSession(session),
       relPath: args.path,
@@ -524,7 +537,7 @@ export function createRuntime({
 
   const statusForAgent = agent => {
     const session = agent?.session
-    if (session === undefined || session === null) throw new Error('memory_status requires an agent session')
+    if (session === undefined || session === null) throw noSessionError('memory_status')
     return memoryStatus({
       projectRoot: rootForSession(session),
       config,
