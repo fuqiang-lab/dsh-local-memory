@@ -1,6 +1,6 @@
 {
   "name": "@fqiang/dsh-local-memory",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "DeepSeek Harness bundle: zero-dependency project memory in .agents/memory with a settings page for memory files, the user profile, and model selection.",
   "license": "MIT",
   "type": "module",
