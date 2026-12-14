@@ -1,12 +1,13 @@
 /**
  * Project memory settings page — the Client half of dsh-local-memory.
  *
- * Three tabs:
+ * Four tabs:
  *   1. 记忆文件  — list and read project.md / daily files for a workspace.
  *                   The workspace picker opens on the active Session's
  *                   workspace, falling back to the first project.
  *   2. 用户画像  — edit the shared user.md file.
  *   3. 模型      — pick a DSH model or a custom OpenAI-compatible endpoint.
+ *   4. 全局记忆  — cross-project summaries: injection switch, caps, rebuild.
  *
  * The page reaches its Host half over the loopback route the Host registers;
  * the route path is discovered per activation because saving a setting restarts
