@@ -121,7 +121,7 @@ test('the global digest is a pre-step reminder, not a prompt section', () => {
   try {
     apply(off.ctx, off.config)
     assert.deepEqual(off.sections.map(section => section.name), ['memory-local:pointer'])
-    assert.equal(off.sections[0].order, 700)
+    assert.equal(off.sections[0].order, 8000)
     assert.equal(typeof off.sections[0].text, 'function')
     assert.equal(off.listeners.some(listener => listener.event === 'agent/pre-step'), false)
   } finally {

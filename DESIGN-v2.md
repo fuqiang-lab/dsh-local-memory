@@ -635,7 +635,7 @@ update_hashes(days)
 
 ### 12.1 指针
 
-- 在 system prompt 加一个 section（order 700，`interpolate: false`）：
+- 在 system prompt 加一个 section（order 8000，`interpolate: false`）：
 
   ```
   项目记忆：<projectRoot>/.agents/memory/project.md（frontmatter 的 as_of 表示摘要折到哪一天）。
@@ -643,6 +643,7 @@ update_hashes(days)
   ```
 
 - 使用**绝对路径**：会话 cwd 可能在子目录，相对路径会找不到；`projectRoot` 在 session 开始时已 pin。
+- 顺序放在 8000：DSH 的 500–800 是策略带（`PLAN_POLICY` 500、`TEAM_POLICY` 600、`PTC_ONLY` 800），1000–3100 与 5000 是工具文档，9000+ 是交付物与输出约定。指针是**引用位置**，不是规则，因此排在工具文档之后、交付物之前。`order` 没有注册表也不检测冲突，这个数字是“当前空闲且语义合适”，不是保留位。
 - 优先用 `systemPrompt.section`（常驻、不占消息）；组合没有该服务时，才用 `agent.inject` 注入同样的一行，并按 `source` 去重。
 - 这是**指针**，不是内容；约 50 tokens。
 - 不在每次会话注入完整摘要；避免 token 成本和注意力分散。
@@ -751,7 +752,7 @@ update_hashes(days)
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000）。 |
 | `globalDigestChars` | `600` | 注入的汇总摘要字数上限（100–6000）。 |
 | `globalRecentProjects` | `5` | 进入汇总的最近项目数（1–50）。 |
-| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之前（§18.4）。 |
+| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之后（§18.4）。 |
 | `redaction` | `'off'` | `off` / `warn` / `block`。 |
 | `excludePatterns` | `[]` | warn/block 的匹配模式。 |
 | `dailyCallBudget` | `50` | 每天模型调用上限；超出暂停。 |
@@ -920,7 +921,9 @@ project.md body   ──模型──►  projects.summary   ≤ globalSummaryCha
 
 ### 18.4 注入
 
-`injectGlobalSummary`（默认 `false`）为真时注册一个 `agent/pre-step` 中间件（`prepend: true`）：它取链路返回的进入批次，把一条 `<system-reminder>` 用户消息插到最前面 —— 也就是**用户提示词之前、DSH 系统提示词之后**。这条消息带 `source: { kind: 'memory-local', form: 'snapshot', sections }`，因此和普通历史一样重放、压缩、恢复；不用 prompt section，摘要就不会混进系统提示词，也不会每轮重复发送。
+`injectGlobalSummary`（默认 `false`）为真时注册一个 `agent/pre-step` 中间件（`prepend: true`）：它取链路返回的进入批次，把一条 `<system-reminder>` 用户消息插到**用户提示词之后、DSH 运行上下文快照之前**——也就是 DSH 自己放参考材料的位置（`dsh-agent-instructions` 插在 `lastClaimedIndex + 1`，`dsh-agent-loop` 把运行时上下文快照追加在本步消息末尾）。不使用下标 0：摘要是一段模型生成的、跨项目的、自己声明“不是权威内容”的文本，放在人类指令之上会把它抬到比指令和 sandbox/approval 策略更重要的位置；而且 DSH 的模型切换提示以“第一条 `form: 'snapshot'` 消息”为锚点（`dsh-agent` 的 `installModelSelection`），占住下标 0 会把那个锚点抢走。本步若没有认领到用户消息（工具结果续跑），则插到快照之前，与 DSH 的提示同位。
+
+这条消息带 `source: { kind: 'memory-local', form: 'snapshot', sections }`，因此和普通历史一样重放、压缩、恢复；不用 prompt section，摘要就不会混进系统提示词，也不会每轮重复发送。`kind` 不是 `runtime-context`，所以 DSH 的 `RuntimeContextProjection`（`isOwned` 只认自己的 kind）不会把它当成运行上下文快照去比对或替代。
 
 同一会话同一份摘要只注入一次：进程内按 `sessionId → 摘要指纹（updated_at|chars|project_count）` 去重，摘要变了才再注入。`decision.kind === 'reject'`、step 被中止、或 `dsh-llm` 的 `createUserMessage` 取不到时，批次原样返回。摘要正文里出现的 `</system-reminder>` 会被转义，模型生成的内容无法提前关闭这个框。
 

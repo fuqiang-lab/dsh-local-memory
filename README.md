@@ -27,8 +27,8 @@ DSH session events
                               │
                  injectGlobalSummary=true 时
                               ▼
-        <system-reminder> 用户消息（用户提示词之前，
-        DSH 系统提示词之后；每会话每份摘要一次）
+        <system-reminder> 用户消息（用户提示词之后、
+        运行上下文快照之前；每会话每份摘要一次）
 ```
 
 - **journal 先落盘**：`turn/end` 只写 `.pending.jsonl`，不调用模型；合并失败、超时、取消都不会丢轮次。
@@ -47,7 +47,7 @@ DSH session events
 - **折叠**：`as_of` + 哈希账本；只折完整日；单日按段分批 + `fold_cursor`；冷启动（无 `project.md`、无完整日）用当天段建 provisional 摘要，`as_of = 昨天`；已有旧日文件却缺 `project.md` 时报 `needs-rebuild`，不猜。
 - **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后 `stalled`；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
 - **读取**：system prompt 一行绝对路径指针；`memory_read` / `memory_status`。状态含 pending、`as_of`、上次 merge/fold、模型是否 ready、调用预算，以及全局记忆库的项目数/汇总时间。
-- **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为 `<system-reminder>` 用户消息注入到用户提示词之前（DSH 系统提示词之后）。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
+- **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前）。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
 - **设置页**：Settings 里的“项目记忆”页，四个标签：
   - 记忆文件：按工作区列出 `project.md` / `YYYY-MM-DD.md`，工作区下拉默认选中当前活跃会话（主视图）所在的工作区；点击条目在弹出窗口中查看正文；页面同时显示 `as_of`、pending、上次合并/折叠。工具栏和弹窗内都有 `A− / A+ / ↺` 字号按钮，字号在本地记住；
   - 用户画像：编辑共享的 `user.md`（默认 `$DSH_HOME/memory/user.md`），模板、字符上限、原子保存；
@@ -99,7 +99,7 @@ $DSH_HOME/memory/
 - **写入时机**：合并/折叠落地后（`folded` / `fold-truncated` / `cold-start`）后台刷新；会话启动时首次发现某个已有 `project.md` 但库里没有摘要的项目，也会补一次（每个项目每进程只试一次）；也可在设置页点“重新摘要”/“立即重建汇总”。
 - **字数限制**：`globalSummaryChars`（单项目摘要，默认 500）、`globalDigestChars`（注入的汇总，默认 600），都可在设置页调整；模型超长时重问一次，仍超长则截断并标注 `[... 已截断 n 字 ...]`。
 - **汇总来源**：只取最近 `globalRecentProjects` 个项目（默认 5）的摘要再浓缩，不是直接读归档；项目再多，注入的也只是一小段。
-- **注入**：默认 `injectGlobalSummary: false`。开启后不再进入系统提示词，而是在 `agent/pre-step` 里作为一条 `<system-reminder>` 用户消息插到用户提示词之前（DSH 系统提示词之后），内容是“全局记忆：最近 N 个项目的汇总，更新于 …” + 汇总正文 + 一句“它是浓缩后的提示，不是权威内容”。同一会话同一份摘要只注入一次，摘要变化后才再注入；摘要正文里的 `</system-reminder>` 会被转义，无法提前关闭这个框。
+- **注入**：默认 `injectGlobalSummary: false`。开启后不再进入系统提示词，而是在 `agent/pre-step` 里作为一条 `<system-reminder>` 用户消息插到用户提示词之后（DSH 运行上下文快照之前），内容是“全局记忆：最近 N 个项目的汇总，更新于 …” + 汇总正文 + 一句“它是浓缩后的提示，不是权威内容”。同一会话同一份摘要只注入一次，摘要变化后才再注入；摘要正文里的 `</system-reminder>` 会被转义，无法提前关闭这个框。
 - **没有模型时**：不发送任何文本，改为保存 `project.md` 的有界原文摘录（`summary_route=local`）与“每项目一行”的本地汇总（同样受字数上限约束）。之后模型可用时，这条本地摘录会自动升级为模型摘要，不需要 `project.md` 发生变化。
 - **模型失败时**：已有摘要不被原文覆盖，保持上一版；状态里报 `summary-failed`。
 
@@ -186,7 +186,7 @@ egressAcknowledged: true
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000） |
 | `globalDigestChars` | `600` | 注入的汇总摘要字数上限（100–6000） |
 | `globalRecentProjects` | `5` | 进入汇总的最近项目数（1–50） |
-| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之前 |
+| `injectGlobalSummary` | `false` | 是否把汇总摘要作为 `<system-reminder>` 注入到用户提示词之后 |
 | `skipSubagents` | `true` | 跳过子 Agent |
 | `gitMode` | `'export'` | `export` 不提交；`commit` 需同时 `acceptSecretsInGit: true` |
 | `language` | `'zh'` | `zh` / `en`，只影响指针与提示文案 |

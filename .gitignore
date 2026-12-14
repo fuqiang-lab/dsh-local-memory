@@ -2,3 +2,4 @@ node_modules/
 .agents/memory/
 *.log
 *.tmp
+.acl-reports/

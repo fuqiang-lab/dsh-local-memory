@@ -3,9 +3,12 @@
  *
  * A prompt section would put the digest inside the system prompt, where it is
  * re-sent on every request and cannot be told apart from DSH's own instructions.
- * A reminder message instead sits in the conversation: after the system prompt,
- * before the user's own text, exactly where DSH places the workspace
- * instructions and the request clock.
+ * A reminder message instead sits in the conversation, in the same slot DSH
+ * gives its own reference material: after the user's message, not before it.
+ * `dsh-agent-instructions` splices its instructions in at `lastClaimedIndex + 1`
+ * and `dsh-agent-loop` appends the runtime-context snapshot after the claimed
+ * messages, so a digest — condensed, cross-project, explicitly non-authoritative
+ * text — belongs below the human turn and above that trailing snapshot.
  *
  * The body is model-produced text, so it is untrusted: a literal closing tag
  * inside it would end our frame and turn the rest into ordinary content. Every

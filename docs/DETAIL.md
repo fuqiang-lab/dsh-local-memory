@@ -10,7 +10,7 @@
 - **合并**：空闲或达到 `maxTurns` 后，用所选模型把 pending 轮次改写成该会话的当前段；只接受白名单标题、有界、非空输出；不合规重问一次；人工编辑冲突时不覆盖。
 - **折叠**：只把已完成的日文件折入 `project.md`；frontmatter `as_of` 表示摘要折到哪一天；哈希账本发现被编辑过的旧日文件；冷启动用当天段建 provisional 摘要（`as_of=昨天`），有旧日文件却缺摘要时报告 `needs-rebuild`。
 - **读取**：系统提示一行指针指向 `memory/project.md`；`memory_read` 读摘要或指定日文件，`memory_status` 报告 pending、as_of、上次合并/折叠、模型与 egress 状态。
-- **全局记忆**：折叠落地后，用同一模型把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`；再把最近 `globalRecentProjects` 个项目的摘要进一步浓缩成 ≤`globalDigestChars` 的汇总。`injectGlobalSummary=true` 时汇总以 `<system-reminder>` 用户消息注入到用户提示词之前（DSH 系统提示词之后），同一会话同一份摘要只注入一次；默认关闭。没有模型或未确认 egress 时只存本地摘录与逐行汇总，不发送任何文本；模型失败时保留上一版摘要。
+- **全局记忆**：折叠落地后，用同一模型把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`；再把最近 `globalRecentProjects` 个项目的摘要进一步浓缩成 ≤`globalDigestChars` 的汇总。`injectGlobalSummary=true` 时汇总以 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前），同一会话同一份摘要只注入一次；默认关闭。没有模型或未确认 egress 时只存本地摘录与逐行汇总，不发送任何文本；模型失败时保留上一版摘要。
 - **设置页**：Settings 中的“项目记忆”入口提供四个标签——查看项目记忆文件（工作区默认跟随当前活跃会话，点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）、配置全局记忆（注入开关、两处字数上限、最近项目数、查看/重建摘要与汇总）。模型与全局设置通过 `configEditor` 写回 bundle 行，保存后插件重启。
 - **安全写**：段替换只改目标段字节；覆盖前快照；原子替换；项目锁；重复段标题报错；围栏里的 `#` 不算标题。
 
@@ -45,7 +45,7 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 
 写入时机是折叠落地之后（`folded` / `fold-truncated` / `cold-start`），以及会话启动时首次发现一个库里还没有摘要的已有项目；设置页也能立即重建。来源哈希没变就跳过，不重复调用模型；只有本地摘录（`summary_route=local`）会在模型可用后升级一次。字数上限都在设置页可调（默认单项目 500、汇总 600），模型超长会重问一次，仍超长则截断并标注。`memory_status` 只报告状态，不会为读状态而创建数据库文件。
 
-注入的内容形如（作为一条 `<system-reminder>` 用户消息，位于用户提示词之前、DSH 系统提示词之后）：
+注入的内容形如（作为一条 `<system-reminder>` 用户消息，位于用户提示词之后、DSH 运行上下文快照之前）：
 
 ```text
 <system-reminder>

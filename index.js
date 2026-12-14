@@ -51,6 +51,24 @@ function isSubagent(session) {
 }
 
 /**
+ * Where one injected reference message belongs inside a step's message batch.
+ *
+ * Mirrors DSH's own placement rather than inventing one: right after the last
+ * message the step claimed from the inbox (`lastClaimedIndex + 1`, as
+ * `dsh-agent-instructions` does), otherwise immediately before the trailing
+ * runtime-context snapshot — the first `form: 'snapshot'` message, the anchor
+ * `dsh-agent` uses for its model-switch notice. Never index 0: a step that
+ * claimed messages would then get injected text above the human turn.
+ */
+function referenceSlot(messages, claimed) {
+  const sources = Array.isArray(claimed) ? claimed : []
+  const lastClaimed = messages.findLastIndex(message => sources.includes(message))
+  if (lastClaimed >= 0) return lastClaimed + 1
+  const snapshot = messages.findIndex(message => message?.source?.form === 'snapshot')
+  return snapshot === -1 ? messages.length : snapshot
+}
+
+/**
  * Build the runtime once, then let `apply` connect it to Cordis.
  *
  * Exported so tests can drive real turn capture with a fake context and session,
@@ -426,11 +444,13 @@ export function createRuntime({
   }
 
   /**
-   * `agent/pre-step` middleware: put the digest in front of the user's message.
+   * `agent/pre-step` middleware: put the digest beside the user's message.
    *
-   * The batch returned by the chain becomes this step's new messages, so
-   * prepending lands the reminder after the system prompt and before the user's
-   * own text. A reject decision and an aborted step are left untouched.
+   * The batch returned by the chain becomes this step's new messages, so the
+   * digest is spliced in at {@link referenceSlot}: after the human turn and
+   * above the trailing runtime-context snapshot, the same place DSH puts its
+   * own instructions and notices. A reject decision and an aborted step are
+   * left untouched.
    */
   const preStep = async (payload, next, resolveCreateUserMessage) => {
     const decision = await next()
@@ -449,7 +469,8 @@ export function createRuntime({
     if (message === undefined) return decision
     noteGlobalInjected(reminder)
     const messages = Array.isArray(decision.messages) ? decision.messages : []
-    return { ...decision, messages: [message, ...messages] }
+    const at = referenceSlot(messages, payload?.messages)
+    return { ...decision, messages: messages.toSpliced(at, 0, message) }
   }
 
   /** What `memory_status` reports about the shared database; never creates it. */
@@ -638,7 +659,13 @@ export function apply(ctx, rawConfig) {
     try {
       const dispose = ctx.systemPrompt.section({
         name: 'memory-local:pointer',
-        order: 700,
+        // After the tool documentation (TOOL_* 1000–3000, MCP 3100, TOOLS_SDK
+        // 5000) and before the deliverable and output sections (9000+). The
+        // 500–800 band belongs to DSH's own policies — plan, team, PTC-only —
+        // and a path pointer is reference, not a rule. Orders are not
+        // registered or conflict-checked, so this is a free slot, documented
+        // by intent rather than reserved.
+        order: 8000,
         interpolate: false,
         text: context => runtime.pointerForSession(context?.agent?.session),
       })
@@ -649,9 +676,10 @@ export function apply(ctx, rawConfig) {
   }
 
   // The global memory digest is a `<system-reminder>` message, not a prompt
-  // section: it lands after the system prompt and before the user's own text,
-  // where DSH puts workspace instructions and the request clock. Off by default
-  // — it describes *other* projects, so turning it on is an explicit choice.
+  // section: it lands after the user's own message and above the trailing
+  // runtime-context snapshot, where DSH places its own instructions and
+  // notices. Off by default — it describes *other* projects, so turning it on
+  // is an explicit choice.
   if (config.injectGlobalSummary === true && typeof ctx.on === 'function') {
     let factoryPromise
     const resolveCreateUserMessage = () => {

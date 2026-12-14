@@ -1,8 +1,9 @@
 /**
  * The global memory reminder: framing, escaping, and its place in the batch.
  *
- * The digest must arrive as a `<system-reminder>` user message placed before the
- * user's own text, so the batch ordering here is the contract, not a detail.
+ * The digest must arrive as a `<system-reminder>` user message placed after the
+ * user's own text and above the trailing runtime-context snapshot, so the batch
+ * ordering here is the contract, not a detail.
  */
 
 import assert from 'node:assert/strict'
@@ -78,12 +79,12 @@ function fixture(overrides = {}) {
   }
 }
 
-test('the reminder is prepended to the step batch and sent once per digest', async () => {
+test('the reminder lands after the user message and above the context snapshot', async () => {
   const f = fixture({ injectGlobalSummary: true })
   try {
     // No digest yet: the step is left exactly as the rest of the chain made it.
     const untouched = await f.runtime.preStep(
-      { agent: f.agent, signal: { aborted: false } },
+      { agent: f.agent, signal: { aborted: false }, messages: [{ role: 'user', content: [] }] },
       async () => ({ kind: 'continue', messages: [{ role: 'user', content: [] }] }),
       async () => input => ({ role: 'user', ...input }),
     )
@@ -100,27 +101,61 @@ test('the reminder is prepended to the step batch and sent once per digest', asy
 
     const userMessage = { role: 'user', content: [{ type: 'text', text: '用户的问题' }] }
     // The loop's own default decision is `enter` with the claimed messages plus
-    // its runtime-context message; ours must land in front of both.
-    const dshContext = { role: 'user', content: [{ type: 'text', text: 'DSH context' }] }
+    // its runtime-context message; ours must land between the two.
+    const dshContext = {
+      role: 'user',
+      content: [{ type: 'text', text: 'DSH context' }],
+      source: { kind: 'runtime-context', form: 'snapshot', sections: [] },
+    }
     const decided = await f.runtime.preStep(
-      { agent: f.agent, signal: { aborted: false } },
+      { agent: f.agent, signal: { aborted: false }, messages: [userMessage] },
       async () => ({ kind: 'enter', messages: [userMessage, dshContext] }),
       async () => input => ({ role: 'user', ...input }),
     )
     assert.equal(decided.messages.length, 3)
-    // The reminder comes first: after the system prompt, before the user's text.
-    assert.match(decided.messages[0].content[0].text, /^<system-reminder>/)
-    assert.equal(decided.messages[1], userMessage)
+    // Below the human turn, above the snapshot — never at index 0.
+    assert.equal(decided.messages[0], userMessage)
+    assert.match(decided.messages[1].content[0].text, /^<system-reminder>/)
     assert.equal(decided.messages[2], dshContext)
     assert.equal(decided.kind, 'enter')
 
     // The same digest is not sent again on the next step of the same session.
     const again = await f.runtime.preStep(
-      { agent: f.agent, signal: { aborted: false } },
+      { agent: f.agent, signal: { aborted: false }, messages: [userMessage] },
       async () => ({ kind: 'continue', messages: [userMessage] }),
       async () => input => ({ role: 'user', ...input }),
     )
     assert.equal(again.messages.length, 1)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a step that claimed nothing puts the reminder before the snapshot', async () => {
+  const f = fixture({ injectGlobalSummary: true })
+  try {
+    await refreshGlobalMemory({
+      projectRoot: f.root,
+      config: f.config,
+      caller: { ready: false, blockedReason: 'model-not-configured', complete: async () => '' },
+      store: f.store,
+      now: () => NOW,
+      logger: quiet,
+    })
+    // A tool-result continuation: no claimed user message, only DSH's snapshot.
+    const dshContext = {
+      role: 'user',
+      content: [{ type: 'text', text: 'DSH context' }],
+      source: { kind: 'runtime-context', form: 'snapshot', sections: [] },
+    }
+    const decided = await f.runtime.preStep(
+      { agent: f.agent, signal: { aborted: false }, messages: [] },
+      async () => ({ kind: 'continue', messages: [dshContext] }),
+      async () => input => ({ role: 'user', ...input }),
+    )
+    assert.equal(decided.messages.length, 2)
+    assert.match(decided.messages[0].content[0].text, /^<system-reminder>/)
+    assert.equal(decided.messages[1], dshContext)
   } finally {
     f.cleanup()
   }
