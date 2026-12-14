@@ -25,7 +25,7 @@
 # segment, pending turns, and the digest to that provider.
 - insert:
     - id: memory-local
-      name: dsh-local-memory
+      name: "@fqiang/dsh-local-memory"
       config:
         enabled: true
         # null = config > DSH working directory > session header cwd > process cwd

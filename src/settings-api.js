@@ -18,6 +18,8 @@ import { PROFILE_MAX_CHARS, PROFILE_TEMPLATE, describeProfile, readProfile, reso
 import { readState } from './state.js'
 
 const FILE_NAME = /^(project\.md|\d{4}-\d{2}-\d{2}\.md)$/
+/** Loader entry name of this plugin: the `name` in package.json, which is also its patch row's name. */
+const PACKAGE_NAME = '@fqiang/dsh-local-memory'
 const READ_LIMIT_BYTES = 512 * 1024
 const ENV_NAME = /^\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/
 const ENDPOINT_KEY_REF = 'DSH_MEMORY_LOCAL_ENDPOINT_KEY'
@@ -143,7 +145,7 @@ export function createHostApi({ ctx, config, entry, logger }) {
     const service = editor()
     try {
       const rows = service?.entries?.() ?? []
-      const found = rows.find(row => row?.options?.name === 'dsh-local-memory'
+      const found = rows.find(row => row?.options?.name === PACKAGE_NAME
         || row?.options?.id === 'memory-local')
       if (found !== undefined) return found
     } catch {

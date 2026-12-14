@@ -18,7 +18,7 @@ test('the client module registers the settings section and icon without renderin
   const fakeJsx = () => ({})
   const plugin = await (async () => {
     await import('../client.js')
-    assert.equal(loaded.id, 'dsh-local-memory')
+    assert.equal(loaded.id, '@fqiang/dsh-local-memory')
     return loaded.factory(specifier => {
       if (specifier === 'react') return fakeReact
       if (specifier === 'react/jsx-runtime') return { jsx: fakeJsx, jsxs: fakeJsx }

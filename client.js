@@ -12,7 +12,9 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-local-memory',
+  // Must equal the package name: client-modules keys the boot graph, and the
+  // module table, by the manifest `name` of the row's package.
+  id: '@fqiang/dsh-local-memory',
   factory(require) {
     const React = require('react')
     const { jsx, jsxs } = require('react/jsx-runtime')
