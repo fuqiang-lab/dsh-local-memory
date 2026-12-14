@@ -3,6 +3,8 @@
  *
  * Three tabs:
  *   1. 记忆文件  — list and read project.md / daily files for a workspace.
+ *                   The workspace picker opens on the active Session's
+ *                   workspace, falling back to the first project.
  *   2. 用户画像  — edit the shared user.md file.
  *   3. 模型      — pick a DSH model or a custom OpenAI-compatible endpoint.
  *
@@ -573,9 +575,51 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function FilesTab({ t }) {
+    const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/
+
+    /**
+     * Path identity for matching a Session working directory against a listed
+     * project: Host paths come back resolved, but Windows spellings differ in
+     * case and separator, and a trailing separator is not a difference.
+     */
+    function workspaceKey(value) {
+      if (typeof value !== 'string') return ''
+      const text = value.trim()
+      if (text === '') return ''
+      return WINDOWS_PATH.test(text)
+        ? text.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+        : text.replace(/\/+$/, '')
+    }
+
+    /** The Session your main view shows — the one reference source a page may read as "current". */
+    function mainViewCwd(state) {
+      for (const session of Object.values(state?.byId ?? {})) {
+        if ((session?.retainedBy?.mainView ?? 0) > 0) return session.cwd
+      }
+      return undefined
+    }
+
+    /** Stands in when this composition provides no Session list: no current Session to follow. */
+    function useNoSessions() {}
+
+    /**
+     * The project the workspace picker opens on: the active Session's working
+     * directory when the catalog lists it, otherwise the first project.
+     */
+    function defaultRoot(projects, activeCwd) {
+      const key = workspaceKey(activeCwd)
+      const active = key === '' ? undefined : projects.find(project => workspaceKey(project.path) === key)
+      return active?.path ?? projects[0]?.path
+    }
+
+    function FilesTab({ t, useSessions }) {
       const [overview, reloadOverview] = useAsync(() => call('overview', {}), [], { patient: true })
       const [selectedRoot, setSelectedRoot] = React.useState(undefined)
+      // `useSessions` and the Session phase arrive as root standard props; a
+      // composition without them simply keeps the first-project default.
+      const useSessionList = typeof useSessions === 'function' ? useSessions : useNoSessions
+      const sessionsPhase = useSessionList(state => state?.phase)
+      const activeCwd = useSessionList(mainViewCwd)
       const [dialog, setDialog] = React.useState(undefined)
       const [fontSize, setFontSize] = React.useState(readStoredFontSize)
       const dialogRef = React.useRef(null)
@@ -592,9 +636,14 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (selectedRoot !== undefined || overview.status !== 'ready') return
-        const first = overview.data?.projects?.[0]
-        if (first !== undefined) setSelectedRoot(first.path)
-      }, [overview, selectedRoot])
+        const projects = overview.data?.projects ?? []
+        if (projects.length === 0) return
+        // A loading catalog has not named a current Session yet; wait for it
+        // rather than defaulting to the first project and switching underfoot.
+        if (sessionsPhase === 'pending') return
+        const first = defaultRoot(projects, activeCwd)
+        if (first !== undefined) setSelectedRoot(first)
+      }, [overview, selectedRoot, sessionsPhase, activeCwd])
 
       const [listing, reloadListing] = useAsync(
         () => (selectedRoot === undefined ? Promise.resolve(undefined) : call('files', { projectRoot: selectedRoot })),
@@ -1430,7 +1479,7 @@ window.__ModuleLoader__.load({
     // -----------------------------------------------------------------------
     // Section shell
     // -----------------------------------------------------------------------
-    function SettingsSection({ locale: bound }) {
+    function SettingsSection({ locale: bound, useSessions }) {
       const [tab, setTab] = React.useState('files')
       const [, bumpLocale] = React.useState(0)
 
@@ -1471,7 +1520,7 @@ window.__ModuleLoader__.load({
               children: row[1],
             }, row[0])),
           }),
-          jsx(Active, { t }),
+          jsx(Active, { t, useSessions }),
         ],
       })
     }
