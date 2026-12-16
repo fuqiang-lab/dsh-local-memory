@@ -8,6 +8,7 @@
  * profile describes the user, not one repository.
  */
 
+import { readFileSync } from 'node:fs'
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -100,6 +101,56 @@ export async function writeProfile(path, text) {
   }
   await rename(temp, path)
   return readProfile(path)
+}
+
+/**
+ * Bounded read for the model-facing `profile_read` tool.
+ *
+ * A missing file and a file that holds only whitespace are the same answer to
+ * the model: there is nothing to read, so do not pretend otherwise. The whole
+ * text is returned up to `maxChars`, with the same truncation marker the archive
+ * reader uses so a cut is never mistaken for the end of the document.
+ */
+export async function readProfileDocument(path, maxChars = 60_000) {
+  const profile = await readProfile(path)
+  const base = {
+    found: false,
+    path,
+    text: '',
+    truncated: false,
+    totalChars: 0,
+    updatedAt: profile.updatedAt,
+  }
+  if (!profile.exists) return { ...base, note: 'the user has not written a profile yet' }
+  if (profile.text.trim() === '') return { ...base, note: 'the profile file is empty' }
+  const chars = [...profile.text]
+  const truncated = chars.length > maxChars
+  return {
+    found: true,
+    path,
+    text: truncated
+      ? `${chars.slice(0, maxChars).join('')}\n\n[... truncated ${chars.length - maxChars} chars ...]`
+      : profile.text,
+    truncated,
+    totalChars: chars.length,
+    updatedAt: profile.updatedAt,
+  }
+}
+
+/**
+ * The profile text when the user has written something, else ''.
+ *
+ * Synchronous on purpose: the system prompt is assembled synchronously, and the
+ * pointer must not appear for a missing, empty, or unreadable file — pointing
+ * the model at nothing only buys a wasted tool call.
+ */
+export function profileTextIfAny(path) {
+  try {
+    const text = readFileSync(path, 'utf8')
+    return text.trim() === '' ? '' : text
+  } catch {
+    return ''
+  }
 }
 
 /** Non-blocking summary for the overview call. */

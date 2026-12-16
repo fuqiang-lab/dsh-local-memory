@@ -59,9 +59,9 @@ export function truncateToChars(text, maxChars) {
 /**
  * Validate one global answer: plain text, no level-1 heading, inside the cap.
  *
- * The archive's section whitelist does not apply here — a cross-project digest
- * has no `决策 / 理由` grammar — so this is deliberately a weaker check than
- * `validateModelMarkdown`.
+ * This is deliberately a weaker check than `validateModelMarkdown`: a
+ * cross-project digest is prose, not an archive section, so it has no `##`
+ * shape to hold to.
  */
 export function validateGlobalText(raw, { maxChars }) {
   const text = stripOuterFence(String(raw ?? '')).trim()

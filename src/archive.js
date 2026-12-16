@@ -2,7 +2,7 @@
  * Curated archive files: the daily file and `project.md`.
  *
  * The write order is the contract (DESIGN-v2 §9.2): snapshot the previous
- * segment, then atomically replace the file, then — only after that — may a
+ * section, then atomically replace the file, then — only after that — may a
  * caller clear the pending records it merged. A failure here leaves the old file
  * and the journal untouched.
  */
@@ -21,7 +21,6 @@ import {
   replaceBody,
   replaceSegment,
   segmentBytes,
-  SEGMENT_HEADINGS,
 } from './markdown.js'
 import { listDailyDays, SCHEMA } from './paths.js'
 import { localDay, rfc3339Local, stampForFile } from './time.js'
@@ -100,13 +99,23 @@ function lockOptions(options, operation) {
 /** Frontmatter of a new daily file, in schema order. */
 export function dailyFields(day, now, generator) {
   return {
-    title: `${day} 会话归档`,
+    title: day,
     type: 'daily-archive',
     created: day,
     modified: rfc3339Local(now),
     schema: SCHEMA,
     generator,
   }
+}
+
+/** The H1 every daily file carries. It is the day and nothing else. */
+export function dayHeading(day) {
+  return `# ${day}`
+}
+
+/** A brand-new daily file: machine frontmatter over the date heading. */
+function seedDaily(day, now, generator) {
+  return `${serializeFrontmatter(dailyFields(day, now, generator))}\n${dayHeading(day)}\n`
 }
 
 /** Frontmatter of a new `project.md`. */
@@ -136,6 +145,11 @@ function historyFile(paths, day, heading, now, attempt = 0) {
 
 function snapshotFile(paths, file, content) {
   writeFileAtomicSync(file, content, { mode: 0o600 })
+}
+
+/** Which title a snapshot is filed under: the section's own, not the address. */
+function sectionTitleFor(replaced, address) {
+  return replaced.segment?.heading ?? address?.heading ?? 'section'
 }
 
 const HISTORY_STAMP = /^(.*)\.(\d{8}T\d{9})(?:-(\d+))?$/
@@ -238,15 +252,20 @@ export function readDaily(paths, day) {
     chars: codePointLength(text),
     segments: listSegments(text).map(segment => ({
       heading: segment.heading,
+      ordinal: segment.ordinal,
       chars: codePointLength(segment.text),
     })),
   }
 }
 
 /**
- * Insert or revise one session segment in its day file.
+ * Insert or revise one task section in its day file.
  *
- * @returns {{status: 'created'|'replaced'|'unchanged', file: string, chars: number, snapshot?: string}}
+ * `address` is where this session's section already lives (`{heading, ordinal}`)
+ * or null for a new one; `section` is the model's whole section text, `## <title>`
+ * first. A missing section is appended, never guessed at.
+ *
+ * @returns {{status: 'created'|'replaced'|'unchanged', file: string, chars: number, segment?: {heading: string, ordinal: number}, snapshot?: string}}
  */
 export function upsertSegment(paths, options) {
   return withProjectLock(paths, options, 'merge-segment', () => upsertSegmentBody(paths, options))
@@ -259,8 +278,8 @@ export async function upsertSegmentAsync(paths, options) {
 
 function upsertSegmentBody(paths, {
   day,
-  heading,
-  body,
+  address,
+  section,
   now = new Date(),
   generator,
   historyKeep = 10,
@@ -269,12 +288,12 @@ function upsertSegmentBody(paths, {
 }) {
   const file = paths.dailyFile(day)
   const existingText = readTextSync(file)
-  const current = existingText ?? serializeFrontmatter(dailyFields(day, now, generator))
+  const current = existingText ?? seedDaily(day, now, generator)
 
-  // A duplicate heading is reported, never merged.
-  const previous = segmentBytes(current, heading)
+  // What the section held before this write; undefined when it is new.
+  const previous = segmentBytes(current, address)
 
-  const replaced = replaceSegment(current, heading, body)
+  const replaced = replaceSegment(current, address, section)
   if (!replaced.changed) {
     return { status: 'unchanged', file, chars: codePointLength(current) }
   }
@@ -289,7 +308,7 @@ function upsertSegmentBody(paths, {
     // Two writes inside the same millisecond must not collide: the counter keeps
     // both versions instead of letting the second silently replace the first.
     for (let attempt = 0; attempt < 100 && snapshot === undefined; attempt += 1) {
-      const candidate = historyFile(paths, day, heading, now, attempt)
+      const candidate = historyFile(paths, day, sectionTitleFor(replaced, address), now, attempt)
       if (fs.existsSync(candidate)) continue
       // Snapshot first: if this fails, the target file is not touched.
       snapshotFile(paths, candidate, previous)
@@ -304,6 +323,7 @@ function upsertSegmentBody(paths, {
     status: previous === undefined ? 'created' : 'replaced',
     file,
     chars,
+    ...(replaced.segment === undefined ? {} : { segment: replaced.segment }),
     ...(snapshot === undefined ? {} : { snapshot }),
   }
 }
@@ -398,5 +418,3 @@ export function archiveOverview(paths) {
     days,
   }
 }
-
-export { SEGMENT_HEADINGS }

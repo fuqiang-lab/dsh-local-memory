@@ -243,6 +243,7 @@ export function createHostApi({ ctx, config, entry, logger, store }) {
       },
       lastMerge: state.last_merge ?? null,
       lastFold: state.last_fold ?? null,
+      lastModel: state.last_model ?? null,
     }
   })
 

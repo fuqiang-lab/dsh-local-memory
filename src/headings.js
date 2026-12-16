@@ -1,36 +1,28 @@
 /**
- * Session segment headings.
+ * Section titles turned into file-name-safe text.
  *
- * A heading is a stable address for one session's segment. It keeps only
- * `[A-Za-z0-9._:-]`; every other character, including `#` and newlines, becomes
- * `-`. The mapping is persisted in `.state.json`, so a heading never changes even
- * if this function's rules later tighten.
+ * Archive sections are titled by the model in free Chinese or English, so there
+ * is nothing to validate: `historySlug` only makes a snapshot file name out of
+ * whatever title the model chose.
  */
 
-const ALLOWED = /[^A-Za-z0-9._:-]/g
-const MAX_HEADING = 160
+/** Characters Windows rejects in a file name, plus every control character. */
+const UNSAFE_FILENAME = /[<>:"/\\|?*\u0000-\u001f]/g
 
-export class HeadingError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'HeadingError'
-    this.code = 'INVALID_HEADING'
-  }
-}
-
-/** @returns {string} a non-empty heading safe for an ATX line */
-export function sessionHeading(sessionId) {
-  const original = String(sessionId ?? '')
-  if (original.trim().length === 0) throw new HeadingError('session id is empty')
-  const replaced = original.trim().replace(ALLOWED, '-')
-  const collapsed = replaced.replace(/-{2,}/g, '-').replace(/^[-.]+|[-.]+$/g, '')
-  if (collapsed.length === 0) {
-    throw new HeadingError(`session id "${original.slice(0, 40)}" has no heading-safe characters`)
-  }
-  return collapsed.slice(0, MAX_HEADING)
-}
-
-/** A file-name-safe slug derived from a heading (used only under `.history/`). */
+/**
+ * A file-name-safe slug for any section title, used only under `.history/`.
+ *
+ * Section titles are model-written free text, so this keeps Chinese and drops
+ * only what a file name cannot hold. It never throws: a snapshot name is not
+ * worth failing a successful write over.
+ */
 export function historySlug(heading) {
-  return sessionHeading(heading).replace(/[:.]/g, '-').slice(0, 80)
+  const slug = String(heading ?? '')
+    .normalize('NFC')
+    .replace(UNSAFE_FILENAME, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^[-. ]+|[-. ]+$/g, '')
+    .slice(0, 80)
+    .replace(/^[-. ]+|[-. ]+$/g, '')
+  return slug === '' ? 'section' : slug
 }

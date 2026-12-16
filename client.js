@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
         none: '未生成 project.md',
         pending: '待合并轮次',
         badLines: '坏行',
-        segments: '段',
+        segments: '节',
         modified: '修改于',
         chars: '字符',
         select: '选择左侧文件查看内容。',

@@ -16,6 +16,9 @@ import { archivePaths, ensureLayout } from '../src/paths.js'
 import { acquireLockSync } from '../src/lock.js'
 import { listSegments } from '../src/markdown.js'
 import { resolveConfig } from '../src/config.js'
+import { historySlug } from '../src/headings.js'
+
+const DAY = '2026-12-12'
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-archive-'))
@@ -56,55 +59,57 @@ test('upsertSegment creates the daily file with schema frontmatter', () => {
     const result = upsertSegment(paths, {
       ...OPTIONS,
       day: '2026-12-13',
-      heading: 'session-a',
-      body: '## 决策\n- **用 Markdown。** 理由：可读。',
+      address: null,
+      section: '## 搭建归档骨架\n- **产物：** `.agents/memory/2026-12-13.md` 与 README。',
       now: new Date('2026-12-13T10:00:00+08:00'),
     })
     assert.equal(result.status, 'created')
+    assert.deepEqual(result.segment, { heading: '搭建归档骨架', ordinal: 0 })
     const daily = readDaily(paths, '2026-12-13')
     assert.equal(daily.exists, true)
     assert.equal(daily.fields.type, 'daily-archive')
     assert.equal(daily.fields.created, '2026-12-13')
     assert.equal(daily.fields.schema, 1)
-    assert.deepEqual(listSegments(daily.text).map(segment => segment.heading), ['session-a'])
+    assert.match(daily.body, /^# 2026-12-13$/m)
+    assert.deepEqual(listSegments(daily.text).map(segment => segment.heading), ['搭建归档骨架'])
   } finally {
     cleanup()
   }
 })
 
-test('a second upsert replaces only its segment and snapshots the previous one', () => {
+test('a second upsert replaces only its section and snapshots the previous one', () => {
   const { paths, cleanup } = fixture()
   try {
     const day = '2026-12-13'
     const before = new Date('2026-12-13T10:00:00+08:00')
     const after = new Date('2026-12-13T11:00:00+08:00')
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 旧。', now: before })
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-b', body: '## 决策\n- B。', now: before })
-    const previousB = listSegments(readDaily(paths, day).text).find(segment => segment.heading === 'session-b').text
+    upsertSegment(paths, { ...OPTIONS, day, address: null, section: '## 读过旧档\n- 旧。', now: before })
+    upsertSegment(paths, { ...OPTIONS, day, address: null, section: '## 补了索引\n- B。', now: before })
+    const previousB = listSegments(readDaily(paths, day).text).find(segment => segment.heading === '补了索引').text
 
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 新。', now: after })
+    upsertSegment(paths, { ...OPTIONS, day, address: { heading: '读过旧档', ordinal: 0 }, section: '## 读过旧档\n- 新。', now: after })
     const daily = readDaily(paths, day)
-    assert.match(daily.text, /# session-a\n\n## 决策\n- 新。/)
-    assert.equal(listSegments(daily.text).find(segment => segment.heading === 'session-b').text, previousB)
+    assert.match(daily.text, /## 读过旧档\n- 新。/)
+    assert.equal(listSegments(daily.text).find(segment => segment.heading === '补了索引').text, previousB)
 
-    const snapshots = fs.readdirSync(paths.historyDir).filter(name => name.startsWith('2026-12-13.session-a.'))
+    const snapshots = fs.readdirSync(paths.historyDir).filter(name => name.startsWith('2026-12-13.读过旧档.'))
     assert.equal(snapshots.length, 1)
-    assert.match(snapshots[0], /^2026-12-13\.session-a\.20261213T110000\d{3}\.md$/)
-    assert.match(fs.readFileSync(path.join(paths.historyDir, snapshots[0]), 'utf8'), /# session-a\n\n## 决策\n- 旧。/)
+    assert.match(snapshots[0], /^2026-12-13\.读过旧档\.20261213T110000\d{3}\.md$/)
+    assert.match(fs.readFileSync(path.join(paths.historyDir, snapshots[0]), 'utf8'), /## 读过旧档\n- 旧。/)
     assert.match(daily.text, /^modified: 2026-12-13T11:00:00\+08:00$/m)
   } finally {
     cleanup()
   }
 })
 
-test('an empty body clears the segment but keeps the heading', () => {
+test('an empty section clears the body but keeps its heading', () => {
   const { paths, cleanup } = fixture()
   try {
     const day = '2026-12-13'
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- x.' })
-    const result = upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '' })
+    upsertSegment(paths, { ...OPTIONS, day, address: null, section: '## 只做了一件事\n- x.' })
+    const result = upsertSegment(paths, { ...OPTIONS, day, address: { heading: '只做了一件事', ordinal: 0 }, section: '' })
     assert.equal(result.status, 'replaced')
-    assert.match(readDaily(paths, day).text, /# session-a\n$/)
+    assert.match(readDaily(paths, day).text, /## 只做了一件事\n$/)
   } finally {
     cleanup()
   }
@@ -114,14 +119,14 @@ test('a day over the size limit is refused and the file is untouched', () => {
   const { paths, cleanup } = fixture()
   try {
     const day = '2026-12-13'
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- x.' })
+    upsertSegment(paths, { ...OPTIONS, day, address: null, section: '## 只做了一件事\n- x.' })
     const before = fs.readFileSync(paths.dailyFile(day), 'utf8')
     assert.throws(
       () => upsertSegment(paths, {
         ...OPTIONS,
         day,
-        heading: 'session-b',
-        body: `## 决策\n- ${'y'.repeat(400)}`,
+        address: null,
+        section: `## 另一件事\n- ${'y'.repeat(400)}`,
         maxDayChars: 300,
       }),
       DayFullError,
@@ -182,12 +187,13 @@ test('writes inside the same millisecond keep every snapshot', () => {
   try {
     const day = '2026-12-13'
     const now = new Date('2026-12-13T10:00:00.500+08:00')
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 一。', now })
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 二。', now })
-    upsertSegment(paths, { ...OPTIONS, day, heading: 'session-a', body: '## 决策\n- 三。', now })
+    const address = { heading: '只做了一件事', ordinal: 0 }
+    upsertSegment(paths, { ...OPTIONS, day, address: null, section: '## 只做了一件事\n- 一。', now })
+    upsertSegment(paths, { ...OPTIONS, day, address, section: '## 只做了一件事\n- 二。', now })
+    upsertSegment(paths, { ...OPTIONS, day, address, section: '## 只做了一件事\n- 三。', now })
     const snapshots = fs.readdirSync(paths.historyDir).sort()
     assert.equal(snapshots.length, 2, 'the second write does not overwrite the first')
-    assert.ok(snapshots.every(name => /^2026-12-13\.session-a\.20261213T100000500(-\d+)?\.md$/.test(name)))
+    assert.ok(snapshots.every(name => /^2026-12-13\.只做了一件事\.20261213T100000500(-\d+)?\.md$/.test(name)))
     const bodies = snapshots.map(name => fs.readFileSync(path.join(paths.historyDir, name), 'utf8'))
     assert.ok(bodies.some(body => body.includes('- 一。')), 'the first revision is kept')
     assert.ok(bodies.some(body => body.includes('- 二。')), 'the second revision is kept')
@@ -202,19 +208,20 @@ test('the configured history ceiling bounds the whole .history directory', () =>
     const day = '2026-12-13'
     // keep=10 per session, but only 10 files may survive in total (the config minimum)
     for (let index = 0; index < 4; index += 1) {
+      const address = { heading: `第 ${index} 件事`, ordinal: index }
       upsertSegment(paths, {
         ...OPTIONS,
         day,
-        heading: `session-${index}`,
-        body: `## 决策\n- 第 ${index} 个会话。`,
+        address: null,
+        section: `## 第 ${index} 件事\n- 第 ${index} 个会话。`,
         now: new Date(2026, 11, 13, 9, index, 0),
         historyMaxFiles: 10,
       })
       upsertSegment(paths, {
         ...OPTIONS,
         day,
-        heading: `session-${index}`,
-        body: `## 决策\n- 第 ${index} 个会话（改）。`,
+        address,
+        section: `## 第 ${index} 件事\n- 第 ${index} 个会话（改）。`,
         now: new Date(2026, 11, 13, 9, index, 30),
         historyMaxFiles: 10,
       })
@@ -237,8 +244,8 @@ test('project writers are re-entrant under an already held project lock', () => 
     const result = upsertSegment(paths, {
       ...OPTIONS,
       day: '2026-12-13',
-      heading: 'session-a',
-      body: '## 决策\n- 在锁内写入。',
+      address: null,
+      section: '## 锁内写入\n- 在锁内写入。',
     })
     assert.equal(result.status, 'created')
     assert.ok(fs.existsSync(paths.lockFile), 'the outer lock must still be held')
@@ -298,6 +305,36 @@ test('writeProject creates, updates as_of, and snapshots the previous version', 
       asOf: '2026-12-13',
       maxProjectChars: 200,
     }))
+  } finally {
+    cleanup()
+  }
+})
+
+test('a snapshot name survives any model-written title', () => {
+  assert.equal(historySlug('换成 WorkBuddy 那套记忆格式'), '换成 WorkBuddy 那套记忆格式')
+  assert.equal(historySlug('a/b\\c:d*e?f"g<h>i|j'), 'a-b-c-d-e-f-g-h-i-j')
+  assert.equal(historySlug('  ...  '), 'section')
+  assert.equal(historySlug(''), 'section')
+  assert.equal(historySlug(undefined), 'section')
+  assert.equal(historySlug(42), '42')
+  assert.equal(historySlug(`${'长'.repeat(200)}`).length, 80)
+
+  const { root, paths, cleanup } = fixture()
+  try {
+    const now = new Date('2026-12-12T10:00:00+08:00')
+    upsertSegment(paths, { ...OPTIONS, day: DAY, address: null, section: '## 第一次/试写：归档\n- x.', now })
+    upsertSegment(paths, {
+      ...OPTIONS,
+      day: DAY,
+      address: { heading: '第一次/试写：归档', ordinal: 0 },
+      section: '## 第一次/试写：归档\n- y.',
+      now,
+    })
+    const names = fs.readdirSync(paths.historyDir)
+    assert.equal(names.length, 1)
+    assert.match(names[0], /^2026-12-12\..*\.md$/)
+    assert.ok(!/[<>:"/\\|?*]/.test(names[0]))
+    assert.equal(fs.existsSync(path.join(paths.historyDir, names[0])), true)
   } finally {
     cleanup()
   }

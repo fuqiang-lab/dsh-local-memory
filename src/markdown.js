@@ -1,40 +1,21 @@
 /**
  * Block-level Markdown operations for the archive.
  *
- * Only two things matter here: where an ATX heading really is (never inside a
- * fenced or indented code block), and which bytes a segment owns. The scanner is
- * line-based but fence-aware; a regex over the whole file would treat `#` inside
- * a shell snippet as a new session.
+ * The archive is plain Markdown a human can read: a day file is `# <day>` plus
+ * one level-2 section per piece of work, and a section is a free-form title over
+ * short fact bullets. Only two things matter to the code: where an ATX heading
+ * really is (never inside a fenced or indented code block), and which bytes a
+ * section owns. The scanner is line-based but fence-aware; a regex over the whole
+ * file would treat `#` inside a shell snippet as a new heading.
  */
 
 import { splitFrontmatter } from './frontmatter.js'
-
-/** Fixed, Chinese, structural tokens. `language` never translates these. */
-export const SEGMENT_HEADINGS = Object.freeze([
-  '决策',
-  '理由',
-  '被否决的备选',
-  '约束与坑',
-  '当前状态',
-  '下一步',
-])
-
-/** `project.md` adds the one section a per-session segment does not have. */
-export const PROJECT_HEADINGS = Object.freeze(['项目', ...SEGMENT_HEADINGS])
 
 export class SegmentError extends Error {
   constructor(code, message) {
     super(message)
     this.name = 'SegmentError'
     this.code = code
-  }
-}
-
-export class DuplicateSegmentError extends SegmentError {
-  constructor(heading) {
-    super('DUPLICATE_SEGMENT', `more than one level-1 heading matches "${heading}"`)
-    this.name = 'DuplicateSegmentError'
-    this.heading = heading
   }
 }
 
@@ -112,32 +93,100 @@ export function scanSections(text) {
   return headings
 }
 
-/** All level-1 segments in a document body. */
+/** Drop trailing blank lines and a trailing `---` rule from a section slice. */
+function dropTrailingRule(text) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n')
+  while (lines.length > 0) {
+    const last = lines[lines.length - 1].trim()
+    if (last === '' || /^-{3,}$/.test(last)) {
+      lines.pop()
+      continue
+    }
+    break
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Every level-2 section of a document body, in file order.
+ *
+ * A section is one piece of work: its title is free text, so two sections may
+ * share a title; `ordinal` is what tells them apart.
+ *
+ * @returns {Array<{heading: string, ordinal: number, start: number, end: number, text: string, body: string}>}
+ */
 export function listSegments(text) {
-  return scanSections(splitFrontmatter(text).body)
-    .filter(section => section.level === 1)
+  const body = splitFrontmatter(text).body
+  const seen = new Map()
+  return scanSections(body)
+    .filter(section => section.level === 2)
     .map(section => {
-      const body = splitFrontmatter(text).body
+      const raw = body.slice(section.start, section.end)
+      const ordinal = seen.get(section.title) ?? 0
+      seen.set(section.title, ordinal + 1)
       return {
         heading: section.title,
+        ordinal,
         start: section.start,
         end: section.end,
-        text: body.slice(section.start, section.end).replace(/\s+$/, '') + '\n',
+        text: `${dropTrailingRule(raw)}\n`,
+        body: dropTrailingRule(raw.slice(section.bodyOffset - section.start)).trim(),
       }
     })
 }
 
 /**
- * Find one level-1 segment by exact heading.
- *
- * Two matches is a hard error: guessing would silently merge two sessions' facts
- * into one segment and lose the other heading.
+ * The address a section is stored under: its title plus how many earlier
+ * sections share that title. Persisted in `.state.json`, so a resumed session
+ * keeps writing to the same section even after a model renames it.
  */
+function addressOfNext(document, start) {
+  const segments = listSegments(document)
+  const index = segments.findIndex(segment => segment.start === start)
+  if (index === -1) return undefined
+  const heading = segments[index].heading
+  let ordinal = 0
+  for (let i = 0; i < index; i += 1) {
+    if (segments[i].heading === heading) ordinal += 1
+  }
+  return { heading, ordinal }
+}
+
+/**
+ * Resolve an address to a section, or undefined when it is gone.
+ *
+ * A missing section is normal: a human may have retitled or deleted it. The
+ * caller then writes a fresh section instead of guessing which one was meant.
+ *
+ * @param {string} text
+ * @param {{heading: string, ordinal?: number}|string|undefined} address
+ */
+export function locateSegment(text, address) {
+  if (address === undefined || address === null) return undefined
+  const heading = typeof address === 'string' ? address : address.heading
+  if (typeof heading !== 'string' || heading === '') return undefined
+  const wanted = typeof address === 'string' ? 0 : Number(address.ordinal ?? 0)
+  const ordinal = Number.isFinite(wanted) && wanted > 0 ? Math.floor(wanted) : 0
+  const matches = listSegments(text).filter(section => section.heading === heading)
+  return matches[ordinal]
+}
+
+/** First section with this exact title. */
 export function findSegment(text, heading) {
-  const body = splitFrontmatter(text).body
-  const matches = scanSections(body).filter(section => section.level === 1 && section.title === heading)
-  if (matches.length > 1) throw new DuplicateSegmentError(heading)
-  return matches[0]
+  return listSegments(text).find(section => section.heading === heading)
+}
+
+/**
+ * Split one model-written section into its title and body.
+ * The first line must be `## <title>`; nothing may precede it.
+ */
+export function parseSection(text) {
+  const source = normalizeBody(text)
+  const first = scanSections(source)[0]
+  if (first === undefined || first.level !== 2) {
+    throw new SegmentError('MISSING_TITLE', 'a section must start with a level-2 heading: ## <title>')
+  }
+  return { title: first.title, body: normalizeBody(source.slice(first.bodyOffset)) }
 }
 
 /** The first level-1 title in a document, or undefined. */
@@ -185,25 +234,30 @@ function scanForbidden(text) {
 }
 
 /**
- * Validate a curated body against the fixed heading whitelist.
+ * Validate curated Markdown before it reaches a file.
+ *
+ * Titles are free text; only the shape is fixed. A section is one level-2
+ * heading over its content, level 3 is allowed underneath, nothing deeper, no
+ * level-1 heading inside a body, no frontmatter. A `---` rule between sections
+ * is a legal separator, not frontmatter.
  *
  * Empty is legal at the file layer (an explicit clear produces it). Model output
  * is validated separately and never accepted as empty.
  *
  * @param {string} body
- * @param {{project?: boolean}} options `project.md` also allows `## 项目`
+ * @param {{project?: boolean}} options `project.md` holds several free sections
  */
 export function validateBody(body, { project = false } = {}) {
   const source = String(body ?? '').replace(/\r\n/g, '\n')
   if (source.trim() === '') return { ok: true }
-  if (/^---\s*$/m.test(source.split('\n')[0] ?? '')) {
+  if (/^[ \t]*---[ \t]*$/.test(source.split('\n')[0] ?? '')) {
     throw new SegmentError('FORBIDDEN_FRONTMATTER', 'body starts with frontmatter')
   }
   scanForbidden(source)
 
-  const allowed = project ? PROJECT_HEADINGS : SEGMENT_HEADINGS
-  let lastIndex = -1
-  for (const section of scanSections(source)) {
+  const sections = scanSections(source)
+  let titles = 0
+  for (const section of sections) {
     if (section.level === 1) {
       throw new SegmentError('BODY_LEVEL1', `body contains a level-1 heading "${section.title}"`)
     }
@@ -211,18 +265,24 @@ export function validateBody(body, { project = false } = {}) {
       throw new SegmentError('HEADING_DEPTH', `body contains a level-${section.level} heading`)
     }
     if (section.level !== 2) continue
-    const index = allowed.indexOf(section.title)
-    if (index === -1) {
-      throw new SegmentError('UNKNOWN_HEADING', `unknown section heading "${section.title}"`)
+    if (section.title === '') {
+      throw new SegmentError('EMPTY_TITLE', 'a level-2 heading has no title')
     }
-    if (index <= lastIndex) {
-      throw new SegmentError('HEADING_ORDER', `section "${section.title}" is out of order or repeated`)
+    titles += 1
+  }
+
+  if (!project) {
+    const first = sections[0]
+    if (titles === 0 || first.level !== 2 || source.slice(0, first.start).trim() !== '') {
+      throw new SegmentError('MISSING_TITLE', 'a section must start with a level-2 heading: ## <title>')
     }
-    lastIndex = index
+    if (titles > 1) {
+      throw new SegmentError('EXTRA_TITLE', 'a section holds exactly one level-2 heading')
+    }
+    return { ok: true }
   }
-  if (lastIndex === -1) {
-    throw new SegmentError('MISSING_HEADING', 'body has no whitelisted level-2 heading')
-  }
+
+  if (titles === 0) throw new SegmentError('MISSING_HEADING', 'body has no level-2 heading')
   return { ok: true }
 }
 
@@ -233,56 +293,70 @@ function normalizeBody(body) {
     .trim()
 }
 
-/** `# heading\n\nbody\n`, or `# heading\n` when the body is empty. */
-export function renderSegment(heading, body) {
+/** `## title\n\nbody\n`, or `## title\n` when the body is empty. */
+export function renderSegment(title, body) {
   const normalized = normalizeBody(body)
-  return normalized === '' ? `# ${heading}\n` : `# ${heading}\n\n${normalized}\n`
+  return normalized === '' ? `## ${title}\n` : `## ${title}\n\n${normalized}\n`
 }
 
 /**
- * Replace (or append) one session segment.
+ * Write one task section into a day file.
  *
- * Existing bytes outside the target range are preserved exactly: `before` runs
- * through the target heading line and `after` starts at the next heading.
+ * `section` is the model's whole section text: `## <title>` first, then the
+ * facts. `address` says where this session's section already lives
+ * (`{heading, ordinal}`), or is null/undefined for a new one.
  *
- * @returns {{text: string, status: 'replaced'|'created'|'unchanged', changed: boolean}}
+ * Everything outside the target section is kept byte for byte, so a human edit
+ * elsewhere in the file survives. A new section is appended after a `---` rule,
+ * which is how a day's log reads top to bottom.
+ *
+ * @returns {{text: string, status: 'replaced'|'created'|'unchanged', changed: boolean, segment?: {heading: string, ordinal: number}}}
  */
-export function replaceSegment(text, heading, newBody) {
+export function replaceSegment(text, address, section) {
   const source = String(text ?? '')
-  const bodyText = normalizeBody(newBody)
-  if (bodyText !== '') validateBody(bodyText)
+  const sectionText = normalizeBody(section)
+  if (sectionText !== '') validateBody(sectionText)
 
   const parsed = splitFrontmatter(source)
   const body = parsed.body
-  const matches = scanSections(body).filter(section => section.level === 1 && section.title === heading)
-  if (matches.length > 1) throw new DuplicateSegmentError(heading)
+  const hit = locateSegment(source, address)
 
-  if (matches.length === 0) {
-    if (bodyText === '') {
-      return { text: source, status: 'unchanged', changed: false }
-    }
+  if (hit === undefined) {
+    if (sectionText === '') return { text: source, status: 'unchanged', changed: false }
+    const { title } = parseSection(sectionText)
     const trimmed = body.replace(/[ \t]+$/u, '').replace(/\n+$/, '')
-    const separator = parsed.hasFrontmatter && trimmed.length === 0 ? '\n' : ''
-    const prefix = trimmed.length === 0 ? '' : `${trimmed}\n\n`
-    const rendered = `${prefix}${separator}# ${heading}\n\n${bodyText}\n`
-    const next = parsed.frontmatter + rendered
-    return { text: next, status: next === source ? 'unchanged' : 'created', changed: next !== source }
+    // `---` separates one task from the next; the day's first task needs none.
+    const gap = trimmed === ''
+      ? ''
+      : /\n[ \t]*-{3,}$/.test(trimmed)
+        ? '\n\n'
+        : listSegments(source).length > 0
+          ? '\n\n---\n\n'
+          : '\n\n'
+    const start = trimmed.length + gap.length
+    const next = `${parsed.frontmatter}${trimmed}${gap}${sectionText}\n`
+    return {
+      text: next,
+      status: next === source ? 'unchanged' : 'created',
+      changed: next !== source,
+      segment: addressOfNext(next, start) ?? { heading: title, ordinal: 0 },
+    }
   }
 
-  const target = matches[0]
-  const before = body.slice(0, target.bodyOffset)
-  const after = body.slice(target.end)
-  let replacement
-  if (bodyText === '') {
-    replacement = after.length === 0 ? '' : '\n'
-  } else if (after.length === 0) {
-    replacement = `\n${bodyText}\n`
-  } else {
-    replacement = `\n${bodyText}\n\n`
-  }
-  const nextBody = `${before}${replacement}${after}`
+  const raw = body.slice(hit.start, hit.end)
+  const core = dropTrailingRule(raw)
+  const hadRule = /(?:^|\n)[ \t]*-{3,}[ \t]*(?:\n|$)/.test(raw.slice(core.length))
+  const after = body.slice(hit.end)
+  const chunk = sectionText === '' ? `## ${hit.heading}` : sectionText
+  const gap = after.length === 0 ? '\n' : hadRule ? '\n---\n\n' : '\n\n'
+  const nextBody = `${body.slice(0, hit.start)}${chunk}${gap}${after}`
   const next = parsed.frontmatter + nextBody
-  return { text: next, status: next === source ? 'unchanged' : 'replaced', changed: next !== source }
+  return {
+    text: next,
+    status: next === source ? 'unchanged' : 'replaced',
+    changed: next !== source,
+    segment: addressOfNext(next, hit.start) ?? { heading: hit.heading, ordinal: hit.ordinal },
+  }
 }
 
 /**
@@ -310,13 +384,11 @@ export function replaceBody(text, newBody) {
 }
 
 /**
- * One segment's canonical bytes, including its heading, for a history snapshot.
- * Inter-segment blank lines are file separators, not segment content.
+ * One section's canonical bytes, including its heading line, for a history
+ * snapshot. Blank lines and a `---` rule between sections are file separators,
+ * not section content.
  */
-export function segmentBytes(text, heading) {
-  const target = findSegment(text, heading)
-  if (target === undefined) return undefined
-  const body = splitFrontmatter(text).body
-  const segment = body.slice(target.start, target.end).replace(/[ \t\r\n]+$/u, '')
-  return `${segment}\n`
+export function segmentBytes(text, address) {
+  const section = locateSegment(text, address)
+  return section === undefined ? undefined : section.text
 }

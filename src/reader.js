@@ -155,12 +155,16 @@ export function memoryStatus({ projectRoot, config, model, scheduler, global }) 
     lastJournal: state.last_journal ?? null,
     lastMerge: state.last_merge ?? null,
     lastFold: state.last_fold ?? null,
+    // The model that last touched the archive, so a status surface can say who
+    // wrote it after a switch (DESIGN-v2 §11.5). Null until the first call.
+    lastModel: state.last_model ?? null,
     config: {
       journalEnabled: config.journalEnabled,
       mergeEnabled: config.mergeEnabled,
       modelConfigured: model?.configured ?? (config.model !== null && config.model !== undefined),
       gitMode: config.gitMode,
       readPointer: config.readPointer,
+      profilePointer: config.profilePointer === true,
       injectGlobalSummary: config.injectGlobalSummary === true,
     },
     model: model ?? null,

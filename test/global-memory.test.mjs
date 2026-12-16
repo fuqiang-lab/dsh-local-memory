@@ -28,8 +28,8 @@ function project(body, { asOf = '2026-12-12' } = {}) {
   ensureLayout(paths, { gitMode: 'export' })
   upsertSegment(paths, {
     day: asOf,
-    heading: 'session-a',
-    body: '## 决策\n- 用 Markdown。',
+    address: null,
+    section: '## 换成 WorkBuddy 那套记忆格式\n\n- **结果：** 一天一篇。',
     generator: 'test/0.4.0',
     now: NOW,
   })

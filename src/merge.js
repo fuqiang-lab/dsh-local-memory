@@ -1,12 +1,12 @@
 /**
- * Merge one session's pending turns into its daily-file segment.
+ * Merge one session's pending turns into its section of the day file.
  *
  * The contract (DESIGN-v2 §9.2) is an order, not a sequence of best efforts:
  *
  *   read context → build prompt → release lock → model → validate
  *   → lock, re-read, compare target hash → snapshot + write → clear exact ids
  *
- * A failure at any step leaves the old segment and the pending records in
+ * A failure at any step leaves the old section and the pending records in
  * place. Only the ids actually sent to the model are ever cleared, so a turn
  * recorded while the model was thinking survives.
  */
@@ -15,9 +15,8 @@ import { createHash } from 'node:crypto'
 
 import { readDaily, readProject, upsertSegment } from './archive.js'
 import { codePointLength } from './fsx.js'
-import { splitFrontmatter } from './frontmatter.js'
 import { acquireLock } from './lock.js'
-import { findSegment, segmentBytes } from './markdown.js'
+import { segmentBytes } from './markdown.js'
 import { archivePaths } from './paths.js'
 import { clearPending, readPending } from './pending.js'
 import { mergeSystemPrompt, mergeUserPrompt, pendingBlock } from './prompts.js'
@@ -72,15 +71,7 @@ function dropDuplicateExplicit(records) {
   return { records: kept, droppedIds }
 }
 
-function currentSegmentBody(text, heading) {
-  if (text === undefined) return ''
-  const body = splitFrontmatter(text).body
-  const target = findSegment(text, heading)
-  if (target === undefined) return ''
-  return body.slice(target.bodyOffset, target.end).trim()
-}
-
-async function readContext(paths, { day, heading, config }) {
+async function readContext(paths, { day, address, config }) {
   // Awaited, not spun: this runs on the Host's event loop.
   const lock = await acquireLock(paths.lockFile, {
     operation: 'merge-read',
@@ -93,7 +84,7 @@ async function readContext(paths, { day, heading, config }) {
   try {
     const daily = readDaily(paths, day)
     const project = readProject(paths)
-    const segment = daily.exists ? segmentBytes(daily.text, heading) : undefined
+    const segment = daily.exists ? segmentBytes(daily.text, address) : undefined
     return {
       status: 'ok',
       day,
@@ -102,7 +93,9 @@ async function readContext(paths, { day, heading, config }) {
       dayHash: daily.exists ? sha256(daily.text) : undefined,
       segment,
       segmentHash: segment === undefined ? undefined : sha256(segment),
-      segmentBody: daily.exists ? currentSegmentBody(daily.text, heading) : '',
+      // The model revises the whole section, heading line included, so it is
+      // handed the whole section rather than just its bullets.
+      segmentText: segment ?? '',
       digestBody: project.exists ? project.body : '',
     }
   } finally {
@@ -126,7 +119,7 @@ function buildInput({ records, system, context, config }) {
   for (;;) {
     const user = mergeUserPrompt({
       day: context.day,
-      segment: context.segmentBody,
+      segment: context.segmentText,
       pendingBlocks: chosen.map(entry => entry.block).join('\n\n'),
       digest: context.digestBody,
     })
@@ -173,17 +166,43 @@ function recordAttempt(paths, key, succeeded) {
   })
 }
 
-function noteMerge(paths, entry) {
+function noteMerge(paths, entry, modelLabel) {
   try {
     updateState(paths, state => {
       state.last_merge = entry
+      // Which model actually did the work. Written on every attempt — a failed
+      // call still spent the budget on that model — so the status surface can
+      // answer "who wrote this" after a model switch (DESIGN-v2 §11.5).
+      if (typeof modelLabel === 'string' && modelLabel !== '') state.last_model = modelLabel
       const day = localDay(new Date(entry.at))
-      const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
+      // Only `calls` is measured: the provider answers with a string
+      // (src/model.js complete()), so there is no token count to record. A field
+      // that is always 0 would read as "zero tokens spent", which is a lie.
+      const usage = state.usage[day] ?? { calls: 0 }
       usage.calls += Number(entry.calls ?? 0)
       state.usage[day] = usage
     })
   } catch {
     // Status is disposable; a failed status write must not change the merge outcome.
+  }
+}
+
+/**
+ * Remember where a session's section was just written.
+ *
+ * The model titles its own section and may retitle it on a later merge, so the
+ * address is whatever the file now holds — never the title the caller guessed.
+ */
+function noteSection(paths, sessionId, segment) {
+  if (segment === undefined) return
+  try {
+    updateState(paths, state => {
+      const existing = state.sessions[sessionId]
+      if (existing === undefined) return
+      existing.section = { heading: segment.heading, ordinal: segment.ordinal }
+    })
+  } catch {
+    // The next merge locates the section by title instead; nothing breaks.
   }
 }
 
@@ -194,7 +213,8 @@ function noteMerge(paths, entry) {
  * @param {string} options.projectRoot
  * @param {string} options.sessionId
  * @param {string} options.day
- * @param {string} options.heading
+ * @param {{heading: string, ordinal: number}|null} [options.section] where this
+ *   session's section already lives in the day file; null for a new one
  * @param {object} options.config
  * @param {{complete: Function, ready: boolean, blockedReason?: string}} options.caller
  * @param {AbortSignal} [options.signal]
@@ -205,7 +225,7 @@ export async function mergeSession({
   projectRoot,
   sessionId,
   day,
-  heading,
+  section,
   config,
   caller,
   signal,
@@ -222,9 +242,10 @@ export async function mergeSession({
   const records = deduped.records
   if (records.length === 0) return { status: 'nothing-to-merge' }
 
+  const address = section ?? null
   let context
   try {
-    context = await readContext(paths, { day, heading, config })
+    context = await readContext(paths, { day, address, config })
   } catch (error) {
     noteMerge(paths, {
       at: rfc3339Local(now()),
@@ -233,7 +254,7 @@ export async function mergeSession({
       status: 'read-failed',
       error: error?.code ?? 'read-failed',
       calls: 0,
-    })
+    }, caller.label)
     return { status: 'read-failed', error: error?.code ?? 'read-failed' }
   }
   if (context.status !== 'ok') return { status: context.status }
@@ -246,7 +267,7 @@ export async function mergeSession({
       day,
       status: 'input-too-large',
       calls: 0,
-    })
+    }, caller.label)
     return { status: 'input-too-large' }
   }
 
@@ -260,7 +281,7 @@ export async function mergeSession({
       day,
       status: 'budget-exhausted',
       calls: 0,
-    })
+    }, caller.label)
     return { status: 'budget-exhausted', spent, budget: config.dailyCallBudget }
   }
 
@@ -285,13 +306,13 @@ export async function mergeSession({
       status,
       error: code,
       calls: 0,
-    })
+    }, caller.label)
     recordAttempt(paths, `${sessionId}:${day}`, false)
     return { status, error: code, message: error instanceof Error ? error.message : String(error) }
   }
 
   if (signal?.aborted) {
-    noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'aborted', calls: result.calls })
+    noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'aborted', calls: result.calls }, caller.label)
     return { status: 'aborted' }
   }
   if (!result.ok) {
@@ -302,7 +323,7 @@ export async function mergeSession({
       status: 'rejected',
       error: result.error.code,
       calls: result.calls,
-    })
+    }, caller.label)
     recordAttempt(paths, `${sessionId}:${day}`, false)
     return { status: 'rejected', error: result.error.code, message: result.error.message }
   }
@@ -317,17 +338,17 @@ export async function mergeSession({
     leaseMs: Math.max(60_000, config.projectLockMs + 30_000),
   })
   if (lock === undefined) {
-    noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'lock-busy', calls: result.calls })
+    noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'lock-busy', calls: result.calls }, caller.label)
     return { status: 'lock-busy' }
   }
   try {
     // Cancellation can arrive while waiting for the lock; never write then.
     if (signal?.aborted) {
-      noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'aborted', calls: result.calls })
+      noteMerge(paths, { at: rfc3339Local(now()), session_id: sessionId, day, status: 'aborted', calls: result.calls }, caller.label)
       return { status: 'aborted' }
     }
     const current = readDaily(paths, day)
-    const currentSegment = current.exists ? segmentBytes(current.text, heading) : undefined
+    const currentSegment = current.exists ? segmentBytes(current.text, address) : undefined
     const currentHash = currentSegment === undefined ? undefined : sha256(currentSegment)
     if (currentHash !== context.segmentHash) {
       noteMerge(paths, {
@@ -336,15 +357,15 @@ export async function mergeSession({
         day,
         status: 'conflict',
         calls: result.calls,
-      })
+      }, caller.label)
       recordAttempt(paths, `${sessionId}:${day}`, false)
       return { status: 'conflict' }
     }
 
     const written = upsertSegment(paths, {
       day,
-      heading,
-      body: result.body,
+      address,
+      section: result.body,
       now: now(),
       generator: config.generator,
       historyKeep: config.historyKeep,
@@ -353,6 +374,7 @@ export async function mergeSession({
       projectLockMs: config.projectLockMs,
       lockStaleMs: config.lockStaleMs,
     })
+    noteSection(paths, sessionId, written.segment)
     // A duplicate explicit record is cleared only when the turn text that carries
     // the same message actually made it into this prompt.
     const sentText = input.chosen.map(entry => entry.block).join('\n')
@@ -371,7 +393,7 @@ export async function mergeSession({
         calls: result.calls,
         chars: codePointLength(result.body),
         ...(clear.status === 'lock-busy' ? { error: 'clear-lock-busy' } : {}),
-      })
+      }, caller.label)
     } catch {
       // State is disposable; the segment and journal are the truth.
     }
@@ -401,7 +423,7 @@ export async function mergeSession({
       status,
       calls: result.calls,
       error: error?.code ?? error?.name ?? 'write-failed',
-    })
+    }, caller.label)
     recordAttempt(paths, `${sessionId}:${day}`, false)
     return { status, error: error?.code ?? 'write-failed', message: error instanceof Error ? error.message : String(error) }
   } finally {

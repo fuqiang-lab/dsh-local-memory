@@ -11,8 +11,7 @@ import { foldProject } from './fold.js'
 import { mergeSession } from './merge.js'
 import { archivePaths } from './paths.js'
 import { readPending } from './pending.js'
-import { readState, updateState } from './state.js'
-import { sessionHeading } from './headings.js'
+import { readState, sectionOf, updateState } from './state.js'
 import { rfc3339Local } from './time.js'
 
 const BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000]
@@ -51,12 +50,12 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
     }
   }
 
-  const arm = (entry, projectRoot, sessionId, day, heading, delay) => {
+  const arm = (entry, projectRoot, sessionId, day, delay) => {
     clearTimer(entry)
     if (disposed) return
     entry.timer = setTimeout(() => {
       entry.timer = undefined
-      void run(entry, { projectRoot, sessionId, day, heading })
+      void run(entry, { projectRoot, sessionId, day })
     }, Math.max(0, delay))
     entry.timer.unref?.()
   }
@@ -68,11 +67,14 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
     entry.controller = new AbortController()
     const signal = entry.controller.signal
     try {
+      // The section is whatever the last merge recorded, read fresh: titles are
+      // the model's own words and a human may have retitled the section since.
+      const section = target.section ?? sectionOf(readState(archivePaths(target.projectRoot)), target.sessionId)
       const merged = await mergeSession({
         projectRoot: target.projectRoot,
         sessionId: target.sessionId,
         day: target.day,
-        heading: target.heading,
+        section,
         config,
         caller,
         signal,
@@ -90,7 +92,7 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
             projectRoot: target.projectRoot,
             config,
             caller,
-            coldStartSession: target.sessionId,
+            coldStartSection: merged.written?.segment ?? section,
             signal,
             now,
             logger,
@@ -106,7 +108,7 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
         } else {
           // More pending records than one prompt can hold: drain the next batch
           // immediately instead of waiting for another turn.
-          arm(entry, target.projectRoot, target.sessionId, target.day, target.heading, 0)
+          arm(entry, target.projectRoot, target.sessionId, target.day, 0)
         }
       } else if (merged.status === 'nothing-to-merge') {
         entry.turns = 0
@@ -161,24 +163,24 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
     const delay = BACKOFF_MS[entry.backoff]
     entry.backoff += 1
     logger.warn?.(`memory-local: merge retry ${entry.backoff} for ${target.sessionId} in ${delay}ms`)
-    arm(entry, target.projectRoot, target.sessionId, target.day, target.heading, delay)
+    arm(entry, target.projectRoot, target.sessionId, target.day, delay)
   }
 
   const runNow = target => run(entryFor(target.sessionId), target)
 
   return {
     /** Arm the idle/max-turns timer after one landed journal append. */
-    schedule({ projectRoot, sessionId, day, heading }) {
+    schedule({ projectRoot, sessionId, day }) {
       if (disposed) return
       const entry = entryFor(sessionId)
       entry.turns += 1
       const delay = entry.turns >= config.maxTurns ? 0 : config.idleMs
-      arm(entry, projectRoot, sessionId, day, heading, delay)
+      arm(entry, projectRoot, sessionId, day, delay)
     },
 
     /** Run one merge now (manual/test path); still guarded against overlap. */
-    async runNow({ projectRoot, sessionId, day, heading }) {
-      return runNow({ projectRoot, sessionId, day, heading })
+    async runNow({ projectRoot, sessionId, day, section }) {
+      return runNow({ projectRoot, sessionId, day, section })
     },
 
     /**
@@ -208,12 +210,11 @@ export function createMergeScheduler({ config, caller, logger = console, now = (
       const results = []
       for (const row of rows.slice(0, Math.max(0, limit))) {
         const state = readState(paths)
-        const heading = state.sessions[row.sessionId]?.heading ?? sessionHeading(row.sessionId)
         results.push(await runNow({
           projectRoot,
           sessionId: row.sessionId,
           day: row.day,
-          heading,
+          section: sectionOf(state, row.sessionId),
         }))
       }
       return { status: 'done', sessions: rows.length, merged: results.filter(result => result?.status === 'merged').length, results }

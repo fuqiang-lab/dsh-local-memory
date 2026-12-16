@@ -80,7 +80,7 @@ test('agent/created prepares README, memory dirs, and pins the session', () => {
     assert.ok(fs.existsSync(paths.memoryDir))
     const state = readState(paths)
     assert.equal(state.sessions['session-abc123'].start_day, '2026-12-13')
-    assert.equal(state.sessions['session-abc123'].heading, 'session-abc123')
+    assert.equal(state.sessions['session-abc123'].section, null)
   } finally {
     cleanup()
   }
@@ -155,7 +155,7 @@ test('the pointer names the archive only after the layout exists', () => {
     runtime.onAgentCreated({ agent: { session } })
     const pointer = runtime.pointerForSession(session)
     assert.match(pointer, /project\.md/)
-    assert.match(pointer, /as_of/)
+    assert.match(pointer, /按主题分节/)
     assert.ok(pointer.includes(path.join(root, '.agents', 'memory', 'project.md')))
   } finally {
     cleanup()
@@ -174,8 +174,8 @@ test('memory_read falls back to the newest daily file, then to project.md', () =
 
     upsertSegment(paths, {
       day: '2026-12-13',
-      heading: 'session-abc123',
-      body: '## 决策\n- **用 Markdown。** 理由：可读。',
+      address: null,
+      section: '## 换成 WorkBuddy 那套记忆格式\n\n- **产物：** `.agents/memory/2026-12-13.md`。',
       generator: 'test/0.1.0',
       now: NOW,
     })
@@ -186,7 +186,7 @@ test('memory_read falls back to the newest daily file, then to project.md', () =
 
     writeProject(paths, {
       generator: 'test/0.1.0',
-      body: '## 项目\n- 记忆插件。\n## 决策\n- 用 Markdown。',
+      body: '## 记忆插件\n\n- **结果：** 记忆插件落盘。',
       asOf: '2026-12-12',
       now: NOW,
     })
@@ -218,8 +218,8 @@ test('memory_status reports the journal and the curated files', () => {
     const paths = archivePaths(root)
     upsertSegment(paths, {
       day: '2026-12-13',
-      heading: 'session-abc123',
-      body: '## 决策\n- x.',
+      address: null,
+      section: '## 换成 WorkBuddy 那套记忆格式\n\n- **结果：** 一天一篇。',
       generator: 'test/0.1.0',
       now: NOW,
     })

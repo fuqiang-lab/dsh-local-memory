@@ -6,6 +6,7 @@ import test from 'node:test'
 
 import { readDaily, upsertSegment } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
+import { listSegments } from '../src/markdown.js'
 import { mergeSession, selectRecords } from '../src/merge.js'
 import { ModelError } from '../src/model.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
@@ -55,12 +56,18 @@ async function merge(options) {
     projectRoot: options.root,
     sessionId: SESSION,
     day: DAY,
-    heading: SESSION,
+    section: options.section ?? null,
     config: options.config,
     caller: options.caller,
     now: () => NOW,
     logger: { info: () => {}, warn: () => {} },
   })
+}
+
+/** Where the day file's first section lives, as the merge caller would read it. */
+function firstAddress(paths) {
+  const [segment] = listSegments(readDaily(paths, DAY).text)
+  return { heading: segment.heading, ordinal: segment.ordinal }
 }
 
 test('selectRecords prefers complete over partial for the same turn', () => {
@@ -84,15 +91,15 @@ test('a successful merge creates the segment and clears only the records it read
     const result = await merge({
       root,
       config,
-      caller: caller(async () => '## 决策\n- **用 Markdown。** 理由：可读。\n## 下一步\n- 接模型。'),
+      caller: caller(async () => '## 把记忆写成 Markdown\n\n- **结果：** 决策已落盘。'),
     })
     assert.equal(result.status, 'merged')
     assert.equal(result.cleared, 2)
 
     const daily = readDaily(paths, DAY)
     assert.equal(daily.exists, true)
-    assert.deepEqual(daily.segments.map(segment => segment.heading), [SESSION])
-    assert.match(daily.text, /用 Markdown/)
+    assert.deepEqual(daily.segments.map(segment => segment.heading), ['把记忆写成 Markdown'])
+    assert.match(daily.text, /决策已落盘/)
     assert.equal(readPending(paths).records.length, 0)
     assert.equal(readState(paths).last_merge.status, 'merged')
   } finally {
@@ -104,8 +111,8 @@ test('a second merge with nothing pending is a no-op', async () => {
   const { root, paths, config, cleanup } = fixture()
   try {
     appendPending(paths, [record()])
-    await merge({ root, config, caller: caller(async () => '## 决策\n- x.') })
-    const second = await merge({ root, config, caller: caller(async () => '## 决策\n- y.') })
+    await merge({ root, config, caller: caller(async () => '## 先写一节\n\n- x.') })
+    const second = await merge({ root, config, caller: caller(async () => '## 再写一节\n\n- y.') })
     assert.equal(second.status, 'nothing-to-merge')
     assert.match(readDaily(paths, DAY).text, /- x\./)
   } finally {
@@ -116,15 +123,16 @@ test('a second merge with nothing pending is a no-op', async () => {
 test('a model failure keeps both the old segment and the pending record', async () => {
   const { root, paths, config, cleanup } = fixture()
   try {
-    upsertSegment(paths, { day: DAY, heading: SESSION, body: '## 决策\n- 旧。', generator: 'test' })
+    upsertSegment(paths, { day: DAY, address: null, section: '## 归档骨架\n\n- **结果：** 旧。', now: NOW, generator: 'test' })
     appendPending(paths, [record()])
     const result = await merge({
       root,
+      section: firstAddress(paths),
       config,
       caller: caller(async () => { throw new ModelError('down', { code: 'unreachable' }) }),
     })
     assert.equal(result.status, 'model-failed')
-    assert.match(readDaily(paths, DAY).text, /- 旧。/)
+    assert.match(readDaily(paths, DAY).text, /旧。/)
     assert.equal(readPending(paths).records.length, 1)
     assert.equal(readState(paths).last_merge.status, 'model-failed')
   } finally {
@@ -142,12 +150,12 @@ test('invalid output is re-asked once, then written', async () => {
       config,
       caller: caller(async () => {
         calls += 1
-        return calls === 1 ? '# 一级标题\n' : '## 决策\n- 第二次合规。'
+        return calls === 1 ? '# 一级标题\n' : '## 第二次才合规\n\n- **结果：** 写成了一节。'
       }),
     })
     assert.equal(result.status, 'merged')
     assert.equal(result.calls, 2)
-    assert.match(readDaily(paths, DAY).text, /第二次合规/)
+    assert.match(readDaily(paths, DAY).text, /写成了一节/)
   } finally {
     cleanup()
   }
@@ -160,10 +168,10 @@ test('two invalid answers leave pending untouched', async () => {
     const result = await merge({
       root,
       config,
-      caller: caller(async () => '## 未知标题\n- x.'),
+      caller: caller(async () => '## 一节\n\n- x.\n\n## 又一节\n\n- y.'),
     })
     assert.equal(result.status, 'rejected')
-    assert.equal(result.error, 'UNKNOWN_HEADING')
+    assert.equal(result.error, 'EXTRA_TITLE')
     assert.equal(readPending(paths).records.length, 1)
     assert.equal(readDaily(paths, DAY).exists, false)
   } finally {
@@ -174,14 +182,16 @@ test('two invalid answers leave pending untouched', async () => {
 test('an edited target segment is reported as a conflict, never overwritten', async () => {
   const { root, paths, config, cleanup } = fixture()
   try {
-    upsertSegment(paths, { day: DAY, heading: SESSION, body: '## 决策\n- 初始。', generator: 'test' })
+    upsertSegment(paths, { day: DAY, address: null, section: '## 归档骨架\n\n- **结果：** 初始。', now: NOW, generator: 'test' })
+    const address = firstAddress(paths)
     appendPending(paths, [record()])
     const result = await merge({
       root,
+      section: address,
       config,
       caller: caller(async () => {
-        upsertSegment(paths, { day: DAY, heading: SESSION, body: '## 决策\n- 人工编辑。', generator: 'test' })
-        return '## 决策\n- 模型输出。'
+        upsertSegment(paths, { day: DAY, address, section: '## 归档骨架\n\n- **结果：** 人工编辑。', now: NOW, generator: 'test' })
+        return '## 归档骨架\n\n- **结果：** 模型输出。'
       }),
     })
     assert.equal(result.status, 'conflict')
@@ -203,7 +213,7 @@ test('a turn recorded during the model call is not cleared', async () => {
       config,
       caller: caller(async () => {
         appendPending(paths, [later])
-        return '## 决策\n- x.'
+        return '## 补记一轮\n\n- **结果：** 记下了。'
       }),
     })
     assert.equal(result.status, 'merged')
@@ -218,7 +228,7 @@ test('a prompt that cannot fit is refused without writing or clearing', async ()
   const { root, paths, config, cleanup } = fixture({ maxPromptChars: 80 })
   try {
     appendPending(paths, [record()])
-    const result = await merge({ root, config, caller: caller(async () => '## 决策\n- x.') })
+    const result = await merge({ root, config, caller: caller(async () => '## 写不下\n\n- x.') })
     assert.equal(result.status, 'input-too-large')
     assert.equal(readPending(paths).records.length, 1)
     assert.equal(readDaily(paths, DAY).exists, false)
@@ -245,7 +255,7 @@ test('an explicit record duplicating a turn message is sent once', async () => {
       config,
       caller: caller(async ({ user }) => {
         sent = user
-        return '## 决策\n- 周五部署。'
+        return '## 上线时间定在周五\n\n- **结果：** 周五部署。'
       }),
     })
     assert.equal(result.status, 'merged')
@@ -263,10 +273,10 @@ test('pending larger than one prompt is drained in batches', async () => {
     const second = record({ turn: 2, text: `user: ${'b'.repeat(500)}` })
     appendPending(paths, [first, second])
     const limited = { ...config, maxPromptChars: 1_600 }
-    const one = await merge({ root, config: limited, caller: caller(async () => '## 决策\n- 第一批。') })
+    const one = await merge({ root, config: limited, caller: caller(async () => '## 第一批\n\n- 第一批。') })
     assert.equal(one.status, 'merged')
     assert.equal(one.remaining, 1)
-    const two = await merge({ root, config: limited, caller: caller(async () => '## 决策\n- 第二批。') })
+    const two = await merge({ root, config: limited, caller: caller(async () => '## 第二批\n\n- 第二批。') })
     assert.equal(two.status, 'merged')
     assert.equal(two.remaining, 0)
     assert.match(readDaily(paths, DAY).text, /第二批/)
@@ -288,7 +298,7 @@ test('a foreign project lock reports lock-busy without touching files', async ()
       expires_at: new Date(Date.now() + 60_000).toISOString(),
       token: 'foreign',
     }))
-    const result = await merge({ root, config, caller: caller(async () => '## 决策\n- x.') })
+    const result = await merge({ root, config, caller: caller(async () => '## 抢不到锁\n\n- x.') })
     assert.equal(result.status, 'lock-busy')
     assert.equal(readPending(paths).records.length, 1)
   } finally {
@@ -309,7 +319,7 @@ test('a spent daily budget stops the merge before any model call', async () => {
       config,
       caller: caller(async () => {
         called += 1
-        return '## 决策\n- x.'
+        return '## 预算用光\n\n- x.'
       }),
     })
     assert.equal(result.status, 'budget-exhausted')

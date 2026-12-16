@@ -1,10 +1,10 @@
 /**
  * Output validation for model-produced Markdown.
  *
- * A model answer is data, not code: it must fit the archive's fixed section
- * grammar and be non-empty before it is allowed to replace a segment. A partial
- * answer is rejected rather than written, because a half sentence reads like a
- * decision and nothing later can tell it apart from a finished one.
+ * A model answer is data, not code: it must fit the archive's section shape and
+ * be non-empty before it is allowed to replace a section. A partial answer is
+ * rejected rather than written, because a half sentence reads like a finished
+ * fact and nothing later can tell it apart from one.
  */
 
 import { codePointLength } from './fsx.js'
@@ -61,12 +61,14 @@ export function correctionFor(error) {
         return '出现了一级标题'
       case 'HEADING_DEPTH':
         return '出现了四级或更深的标题'
-      case 'UNKNOWN_HEADING':
-        return '出现了白名单之外的二级标题'
-      case 'HEADING_ORDER':
-        return '二级标题顺序错误或重复'
+      case 'EMPTY_TITLE':
+        return '有一个二级标题没有标题文字'
+      case 'MISSING_TITLE':
+        return '开头必须是二级标题 ## 标题'
+      case 'EXTRA_TITLE':
+        return '出现了多个二级标题，只应有一个'
       case 'MISSING_HEADING':
-        return '没有任何白名单二级标题'
+        return '至少要有一个二级标题'
       case 'FORBIDDEN_TAG':
         return '出现了脚本或 javascript: 内容'
       case 'FORBIDDEN_FRONTMATTER':

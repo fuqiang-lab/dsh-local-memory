@@ -28,6 +28,7 @@ export const DEFAULTS = Object.freeze({
   gitMode: 'export',
   acceptSecretsInGit: false,
   readPointer: true,
+  profilePointer: true,
   userProfilePath: null,
   // Global memory: one SQLite file outside every project (see global-store.js).
   globalMemoryEnabled: true,
@@ -94,6 +95,7 @@ export function resolveConfig(raw) {
   config.journalEnabled = config.journalEnabled !== false
   config.skipSubagents = config.skipSubagents !== false
   config.readPointer = config.readPointer !== false
+  config.profilePointer = config.profilePointer !== false
   config.egressAcknowledged = config.egressAcknowledged === true
   config.acceptSecretsInGit = config.acceptSecretsInGit === true
   config.allowInsecureBaseURL = config.allowInsecureBaseURL === true

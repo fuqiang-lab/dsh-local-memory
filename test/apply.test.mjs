@@ -116,13 +116,42 @@ function sectionFixture() {
   }
 }
 
+test('the profile section only speaks once a profile exists, and never when switched off', () => {
+  const on = sectionFixture()
+  try {
+    apply(on.ctx, on.config)
+    const profileSection = on.sections.find(section => section.name === 'memory-local:profile')
+    assert.notEqual(profileSection, undefined)
+    assert.equal(profileSection.text(), '')
+    fs.writeFileSync(on.config.userProfilePath, '# 用户画像\n- 叫我 fq。\n', 'utf8')
+    const pointer = profileSection.text()
+    assert.ok(pointer.includes(on.config.userProfilePath))
+    assert.match(pointer, /profile_read/)
+  } finally {
+    on.cleanup()
+  }
+
+  const off = sectionFixture()
+  try {
+    apply(off.ctx, { ...off.config, profilePointer: false })
+    fs.writeFileSync(off.config.userProfilePath, '# 用户画像\n- 叫我 fq。\n', 'utf8')
+    const profileSection = off.sections.find(section => section.name === 'memory-local:profile')
+    assert.equal(profileSection.text(), '')
+  } finally {
+    off.cleanup()
+  }
+})
+
 test('the global digest is a pre-step reminder, not a prompt section', () => {
   const off = sectionFixture()
   try {
     apply(off.ctx, off.config)
-    assert.deepEqual(off.sections.map(section => section.name), ['memory-local:pointer'])
+    assert.deepEqual(off.sections.map(section => section.name), ['memory-local:pointer', 'memory-local:profile'])
     assert.equal(off.sections[0].order, 8000)
+    assert.equal(off.sections[1].order, 8001)
     assert.equal(typeof off.sections[0].text, 'function')
+    // No user.md in this fixture: the profile section stays registered but silent.
+    assert.equal(off.sections[1].text(), '')
     assert.equal(off.listeners.some(listener => listener.event === 'agent/pre-step'), false)
   } finally {
     off.cleanup()
@@ -132,7 +161,7 @@ test('the global digest is a pre-step reminder, not a prompt section', () => {
   try {
     apply(on.ctx, { ...on.config, injectGlobalSummary: true })
     // The digest no longer enters the system prompt at all.
-    assert.deepEqual(on.sections.map(section => section.name), ['memory-local:pointer'])
+    assert.deepEqual(on.sections.map(section => section.name), ['memory-local:pointer', 'memory-local:profile'])
     const preStep = on.listeners.find(listener => listener.event === 'agent/pre-step')
     assert.notEqual(preStep, undefined)
     assert.equal(preStep.options?.prepend, true)

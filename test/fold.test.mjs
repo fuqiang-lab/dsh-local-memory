@@ -29,8 +29,8 @@ function caller(complete) {
 function addDay(paths, day = DAY) {
   upsertSegment(paths, {
     day,
-    heading: 'session-a',
-    body: '## 决策\n- **用 Markdown。** 理由：可读。',
+    address: null,
+    section: '## 把记忆格式换成 WorkBuddy 那套\n\n- **产物：** `.agents/memory/2026-12-12.md`。',
     generator: 'test/0.1.0',
     now: new Date('2026-12-12T10:00:00+08:00'),
   })
@@ -41,7 +41,7 @@ async function fold(options) {
     projectRoot: options.root,
     config: options.config,
     caller: options.caller,
-    coldStartSession: 'session-a',
+    coldStartSection: options.coldStartSection ?? null,
     now: () => NOW,
     logger: { info: () => {}, warn: () => {} },
   })
@@ -161,8 +161,8 @@ test('refolding an edited older day never moves as_of backwards', async () => {
     writeState(paths, state)
     upsertSegment(paths, {
       day: '2026-12-11',
-      heading: 'session-b',
-      body: '## 决策\n- 旧日新增。',
+      address: null,
+      section: '## 旧日补记\n\n- **结果：** 旧日新增。',
       generator: 'test/0.1.0',
       now: new Date('2026-12-12T10:00:00+08:00'),
     })
@@ -196,8 +196,8 @@ test('a day edited after folding is folded again', async () => {
 
     upsertSegment(paths, {
       day: DAY,
-      heading: 'session-b',
-      body: '## 决策\n- 新会话。',
+      address: null,
+      section: '## 又做了一遍\n\n- **结果：** 新会话。',
       generator: 'test/0.1.0',
       now: new Date('2026-12-12T11:00:00+08:00'),
     })

@@ -31,7 +31,7 @@ function turnEvents(turn = 1) {
   ]
 }
 
-function caller(complete = async () => '## 决策\n- 合并完成。') {
+function caller(complete = async () => '## 把这一轮的活干完了\n\n- **结果：** 合并完成。') {
   return { ready: true, label: 'fake/m', selection: { route: 'provider' }, complete }
 }
 
@@ -161,14 +161,14 @@ test('a multi-batch merge drains the remaining records immediately', async () =>
       projectRoot: root,
       sessionId: 'session-abc123',
       day: DAY,
-      heading: 'session-abc123',
     })
     assert.equal(first.status, 'merged')
     assert.equal(first.remaining, 1)
     await wait(350)
     assert.equal(readPending(paths).records.length, 0)
     const daily = fs.readFileSync(paths.dailyFile(DAY), 'utf8')
-    assert.match(daily, /session-abc123/)
+    assert.match(daily, /## 把这一轮的活干完了/)
+    assert.match(daily, /^\s*- \*\*结果：\*\* 合并完成。/m)
   } finally {
     runtime.dispose()
     cleanup()
@@ -200,7 +200,8 @@ test('catch-up merges another session left in the journal', async () => {
     await wait(400)
     assert.equal(readPending(paths).records.length, 0)
     const daily = fs.readFileSync(paths.dailyFile(DAY), 'utf8')
-    assert.match(daily, /# session-old/)
+    assert.match(daily, /^# 2026-12-13$/m)
+    assert.match(daily, /## 把这一轮的活干完了/)
   } finally {
     runtime.dispose()
     cleanup()

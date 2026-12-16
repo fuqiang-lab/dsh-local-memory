@@ -20,13 +20,13 @@ function fixture({ withModel = false } = {}) {
   ensureLayout(paths, { gitMode: 'export' })
   upsertSegment(paths, {
     day: '2026-12-12',
-    heading: 'session-a',
-    body: '## 决策\n- 用 Markdown。',
+    address: null,
+    section: '## 换成 WorkBuddy 那套记忆格式\n\n- **结果：** 一天一篇。',
     generator: 'test/0.3.0',
     now: NOW,
   })
   writeProject(paths, {
-    body: '## 项目\n- 测试。',
+    body: '## 记忆文件格式\n\n- **结果：** 测试。',
     asOf: '2026-12-12',
     generator: 'test/0.3.0',
     now: NOW,
@@ -108,7 +108,8 @@ test('files lists project.md and daily files, and file reads one', async () => {
     assert.deepEqual(listing.files.map(row => row.name), ['project.md', '2026-12-12.md'])
 
     const file = await call('file', { projectRoot: root, name: '2026-12-12.md' })
-    assert.match(file.text, /# session-a/)
+    assert.match(file.text, /^# 2026-12-12$/m)
+    assert.match(file.text, /## 换成 WorkBuddy 那套记忆格式/)
     const traversal = await call('file', { projectRoot: root, name: '../secret.md' })
     assert.match(traversal.problem, /只能读取/)
     const machine = await call('file', { projectRoot: root, name: '.state.json' })
@@ -285,8 +286,9 @@ test('memory_status still reflects the archive after the settings layer', async 
       defineTool: options => options,
       readForAgent: () => ({}),
       statusForAgent: () => ({}),
+      readProfileForAgent: async () => ({ found: false }),
     })
-    assert.deepEqual(tools.map(tool => tool.name), ['memory_read', 'memory_status'])
+    assert.deepEqual(tools.map(tool => tool.name), ['memory_read', 'memory_status', 'profile_read'])
   } finally {
     cleanup()
   }

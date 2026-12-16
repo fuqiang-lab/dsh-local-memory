@@ -1,9 +1,9 @@
 /**
  * `.state.json`: machine state only.
  *
- * Sessions and their pinned start day/heading live here; curated Markdown never
- * depends on it. A corrupt or missing state file degrades to empty — it is safe
- * to delete, as DESIGN-v2 §5.2 requires.
+ * Sessions and their pinned start day and section address live here; curated
+ * Markdown never depends on it. A corrupt or missing state file degrades to
+ * empty — it is safe to delete, as DESIGN-v2 §5.2 requires.
  */
 
 import fs from 'node:fs'
@@ -21,7 +21,7 @@ function emptyState() {
     folded: {},
     fold_cursor: null,
     last_model: null,
-    prompt_version: 'merge-v1',
+    prompt_version: 'merge-v2',
     usage: {},
     attempts: {},
     last_journal: null,
@@ -116,20 +116,42 @@ export function usageForDay(state, day) {
 }
 
 /**
- * Pin a session's start day, heading, and project root the first time it is seen.
+ * Normalise a section address read back from the state file.
  *
- * `start_day` and `heading` never change afterwards: the day decides which file
- * the session's turns belong to, and the heading is the address used in every
- * later segment replacement.
+ * A section is addressed by its title plus how many earlier sections carry the
+ * same title. The title is the model's own words, so anything that is not a
+ * non-empty string means "no section yet" rather than an error.
  */
-export function pinSession(paths, { sessionId, day, heading, projectRoot, now = new Date() }, { timeoutMs } = {}) {
+export function normalizeSection(value) {
+  if (value === null || typeof value !== 'object') return null
+  const heading = typeof value.heading === 'string' ? value.heading : ''
+  if (heading === '') return null
+  const raw = Number(value.ordinal ?? 0)
+  const ordinal = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0
+  return { heading, ordinal }
+}
+
+/** Where one session's section lives in its day file; null for a new one. */
+export function sectionOf(state, sessionId) {
+  return normalizeSection(state?.sessions?.[sessionId]?.section)
+}
+
+/**
+ * Pin a session's start day, section address, and project root the first time it
+ * is seen.
+ *
+ * `start_day` never changes afterwards: the day decides which file the session's
+ * turns belong to. `section` stays null until the first merge writes a heading,
+ * because only the model names the section (DESIGN-v2 §6.3).
+ */
+export function pinSession(paths, { sessionId, day, section, projectRoot, now = new Date() }, { timeoutMs } = {}) {
   let created = false
   let record
   const state = updateState(paths, current => {
     const existing = current.sessions[sessionId] ?? {}
     record = {
       start_day: existing.start_day ?? day,
-      heading: existing.heading ?? heading,
+      section: normalizeSection(existing.section) ?? normalizeSection(section),
       project_root: existing.project_root ?? projectRoot,
       last_seen: rfc3339Local(now),
     }
@@ -145,7 +167,7 @@ export function sessionRecord(paths, sessionId) {
 }
 
 /** Record the outcome of one journal append for the status surface. */
-export function noteJournal(paths, { sessionId, day, heading, turns, status, now = new Date() }, { timeoutMs } = {}) {
+export function noteJournal(paths, { sessionId, day, turns, status, now = new Date() }, { timeoutMs } = {}) {
   updateState(paths, state => {
     state.last_journal = {
       at: rfc3339Local(now),
@@ -156,10 +178,7 @@ export function noteJournal(paths, { sessionId, day, heading, turns, status, now
     }
     const existing = state.sessions[sessionId]
     state.sessions[sessionId] = {
-      ...(existing ?? {
-        start_day: day,
-        heading: typeof heading === 'string' && heading.length > 0 ? heading : sessionId,
-      }),
+      ...(existing ?? { start_day: day, section: null }),
       last_seen: rfc3339Local(now),
     }
   }, { timeoutMs })

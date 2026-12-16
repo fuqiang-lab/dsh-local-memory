@@ -16,7 +16,7 @@
 import { readDaily, readProject, writeProjectAsync } from './archive.js'
 import { codePointLength } from './fsx.js'
 import { createHash } from 'node:crypto'
-import { listSegments } from './markdown.js'
+import { listSegments, locateSegment } from './markdown.js'
 import { listDailyDays, archivePaths } from './paths.js'
 import { digestSystemPrompt, digestUserPrompt } from './prompts.js'
 import { readState, updateState, usageForDay } from './state.js'
@@ -29,7 +29,10 @@ function recordUsage(paths, calls, now) {
   if (calls <= 0) return
   updateState(paths, state => {
     const day = localDay(now)
-    const usage = state.usage[day] ?? { calls: 0, tokens: 0 }
+    // Only `calls` is measured: the provider answers with a string, so there is
+    // no token count to record. A field that is always 0 reads as "zero tokens
+    // spent", which is false, so it is left out (DESIGN-v2 §11.5).
+    const usage = state.usage[day] ?? { calls: 0 }
     usage.calls += calls
     state.usage[day] = usage
   })
@@ -41,9 +44,16 @@ function noteFold(paths, entry) {
   })
 }
 
+/**
+ * One day's sections as the digest sees them.
+ *
+ * The day is marked with a `【…】` label rather than a heading, so the model
+ * never mistakes the label for the shape its own answer should have: the answer
+ * is `##` sections only.
+ */
 function dayBlocks(day, segments) {
   return [
-    `### ${day}`,
+    `【${day}】`,
     ...segments.map(segment => segment.text.trim()),
   ].join('\n\n')
 }
@@ -104,7 +114,7 @@ export async function foldProject({
   projectRoot,
   config,
   caller,
-  coldStartSession,
+  coldStartSection,
   signal,
   now = () => new Date(),
   logger = console,
@@ -135,7 +145,9 @@ export async function foldProject({
     const current = readDaily(paths, today)
     if (!current.exists || current.segments.length === 0) return { status: 'nothing-to-fold' }
     const segments = listSegments(current.text)
-    const chosen = segments.find(segment => segment.heading === coldStartSession) ?? segments[0]
+    // Titles are the model's own words, so the triggering session is addressed
+    // by title and occurrence, and any section is better than none.
+    const chosen = locateSegment(current.text, coldStartSection) ?? segments[0]
     if (chosen === undefined) return { status: 'nothing-to-fold' }
     let asked
     try {
@@ -230,13 +242,13 @@ export async function foldProject({
     const segments = listSegments(daily.text)
     if (segments.length === 0) continue
 
+    // A half-folded day resumes after the last section that made it in. The
+    // cursor is positional because section titles are free text: two sections
+    // of one day may carry the same title, and the model may retitle its own.
     const projectState = readState(paths)
-    let cursor = projectState.fold_cursor?.day === day ? projectState.fold_cursor.last_session : undefined
-    let remaining = segments
-    if (cursor !== undefined) {
-      const index = segments.findIndex(segment => segment.heading === cursor)
-      remaining = index >= 0 ? segments.slice(index + 1) : segments
-    }
+    const cursor = projectState.fold_cursor?.day === day ? Number(projectState.fold_cursor.last_index) : NaN
+    const offset = Number.isInteger(cursor) && cursor >= 0 ? cursor + 1 : 0
+    const remaining = segments.slice(offset).map((segment, index) => ({ ...segment, position: offset + index }))
     if (remaining.length === 0) {
       markFolded(paths, day, hash)
       if (day > currentAsOf) currentAsOf = day
@@ -299,7 +311,7 @@ export async function foldProject({
       }
       baseline = readProject(paths).text
       updateState(paths, st => {
-        st.fold_cursor = isLast ? null : { day, last_session: batch[batch.length - 1].heading }
+        st.fold_cursor = isLast ? null : { day, last_index: batch[batch.length - 1].position }
       })
     }
 
