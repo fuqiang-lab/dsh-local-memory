@@ -185,7 +185,7 @@ export function buildMemoryTools({ defineTool, readForAgent, statusForAgent, rea
             lastJournal: { type: 'object', additionalProperties: true, description: 'Most recent journal write.' },
             config: { type: 'object', additionalProperties: true, description: 'Effective memory config flags.' },
             global: {
-              type: ['object', 'null'],
+              type: 'object',
               additionalProperties: true,
               description: 'Global memory database: project count, digest age, injection switch.',
             },
