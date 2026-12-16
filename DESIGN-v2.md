@@ -336,7 +336,7 @@ body 规则：与日文件同一套写法——按主题分节（`##` 由模型�
 | `session/event`（`user/message`）| durable event | 同步 | `journalExplicit`：命中显式请求才 append 一条 `kind='explicit'` | 100ms | warning |
 | `session/event`（其他类型）| durable event | 同步 | 返回 `ignored` | — | — |
 | `agent/created` | lifecycle | async | `ensureArchive`（目录/README/`.gitignore`/钉 day）+ 回收 emergency + adopt 全局库 + `catchUp` 补合 | 后台，不阻塞 | warning |
-| `systemPrompt.section` ×2 | prompt 组装 | 纯读 | `memory-local:pointer`（order 8000）与 `memory-local:profile`（order 8001），每次组装现算 | 读文件上限 `maxReadChars` | 返回空串 |
+| `systemPrompt.section` ×3 | prompt 组装 | 纯读 | `memory-local:directive`（order 7999）、`memory-local:pointer`（order 8000）与 `memory-local:profile`（order 8001），每次组装现算 | 读文件上限 `maxReadChars`；`userDirective` 上限 500 字符 | 返回空串 |
 | `agent/pre-step`（仅 `injectGlobalSummary=true` 时注册）| middleware，`{ prepend: true }` | 纯读 | 把全局摘要作为 `<system-reminder>` 插进本步消息（§8.3）| 无模型调用 | 原样放行 |
 | 合并排期（不是 hook）| `src/scheduler.js` 自有定时器 | async | 到点或到轮次跑一次合并、退避、drain、`catchUp` | 模型超时 | 保留 pending |
 
@@ -679,6 +679,7 @@ for day in days:
 - 不在每次会话注入完整摘要；避免 token 成本和注意力分散。
 - 指针没有“是否已注入”的记录，也不按 `source` 去重：section 每次组装都求值，`resume`/`compact` 后自然还在。本插件唯一的注入去重属于全局摘要的 `agent/pre-step` 中间件（§8.3、§18.4）。
 - 用户画像用**第二个 section**（`memory-local:profile`，order 8001，`interpolate: false`）：一行绝对路径 + 一句“需要按用户偏好/背景回答、或准备问用户可能已写下的事时调用 `profile_read`，不要猜”。只在 `user.md` 存在**且非空白**时输出；缺失或空白时 text 为空字符串，section 仍注册但不占 token。用独立的 `profilePointer` 开关，不复用 `readPointer`：它描述的是人，不是项目。
+- 用户自定义指令用**第三个 section**（`memory-local:directive`，order 7999，`interpolate: false`）：一个标题（随 `language` 中英切换）+ 用户原文逐字透传，不换行、不包壳、不重写。只有 `userDirectiveEnabled: true` **且**正文非空白时才输出，否则返回空字符串而 section 照旧注册。排在 8000/8001 之前，因为它是用户对整场对话的要求，优先级高于插件自己的引用指针；7999 仍远在 DSH 策略带（500–800）与工具文档（1000–5000）之后。`interpolate: false` 保证原文里的 `$VAR` 之类保持字面量；上限 500 字符（`config.js` 归一化时截断并 warn，设置页 textarea 与 Host handler 双重校验）。
 - 可选工具：`memory_read(path)` 限 `.agents/memory/**/*.md`；`memory_status` 返回 pending/as_of；不是必需。
 - `profile_read`（无参数）：返回 `user.md` 全文，非空才算 `found`，超 `maxReadChars` 截断并标记。画像不在 `.agents/memory` 下，所以不复用 `memory_read` 的路径校验；它的发现完全靠 8001 的指针，工具描述负责“什么时候该调”。
 
@@ -780,6 +781,8 @@ for day in days:
 | `readPointer` | `true` | 项目指针文本开关；false 时 `memory-local:pointer` 的 text 为 `''`，section 照样注册但不占 token。 |
 | `profilePointer` | `true` | 画像指针开关；false 时 `memory-local:profile` 的 text 为 `''`（§12.1）。 |
 | `userProfilePath` | `null` | 覆盖 `user.md` 位置；null 用默认位置。非字符串或空串 → 回落 null。 |
+| `userDirectiveEnabled` | `false` | 用户自定义指令的注入开关；false 时 `memory-local:directive` 的 text 为 `''`（§12.1）。 |
+| `userDirective` | `''` | 用户自定义指令原文；上限 500 字符，超长在归一化时截断并 warn；非字符串丢弃为空串。 |
 | `globalMemoryEnabled` | `true` | 是否维护全局记忆数据库（§18）。 |
 | `globalMemoryPath` | `null` | 数据库路径；null 时 `$DSH_HOME/memory/global-memory.db`。 |
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000）。 |
@@ -811,7 +814,7 @@ for day in days:
 
 ### 15.1 状态面
 
-没有单独的状态页，也没有 “Archive” 标签。设置页是本插件的 Client 插件（`client.js`），四个标签：
+没有单独的状态页，也没有 “Archive” 标签。设置页是本插件的 Client 插件（`client.js`），五个标签：
 
 | 标签 | 内容 |
 |---|---|
@@ -819,6 +822,7 @@ for day in days:
 | `用户画像` | `user.md` 的读取与编辑 |
 | `模型` | 选 DSH 内置 provider / 自定义接口、填 key、确认外发 |
 | `全局记忆` | §18 的数据库状态、摘要设置与重建 |
+| `用户指令` | 自定义指令文本与注入开关（§12.1 的 7999 段） |
 
 `记忆文件` 标签（Host API `files` / `file`）显示：
 
@@ -827,7 +831,7 @@ for day in days:
 - 文件行：`name · chars · segments（只有日文件有）· modified`，`project.md` 在首行；
 - 点一行弹 `<dialog>` 调 `file` 取正文；超长报“文件过大，无法在设置页中打开”，symlink 逃出 `.agents/memory` 被拒。
 
-`模型` 标签（`settings` / `saveModel`）显示 `route`、`label`、`provider`、`model`、`baseURL`、`apiKeyRef`、`apiKeyKind`（`none`/`stored`/`env`）、`problem`、`egressAcknowledged`、`allowInsecureBaseURL`、`mergeEnabled`、`ready`；保存返回 `{saved: true, restarting: true}`。`用户画像` 标签（`profile` / `saveProfile`）显示 `exists`、`chars`、`maxChars`，上限 20000 字符。
+`模型` 标签（`settings` / `saveModel`）显示 `route`、`label`、`provider`、`model`、`baseURL`、`apiKeyRef`、`apiKeyKind`（`none`/`stored`/`env`）、`problem`、`egressAcknowledged`、`allowInsecureBaseURL`、`mergeEnabled`、`ready`；保存返回 `{saved: true, restarting: true}`。`用户画像` 标签（`profile` / `saveProfile`）显示 `exists`、`chars`、`maxChars`，上限 20000 字符。`用户指令` 标签（`userDirective` / `saveUserDirective`）显示 `text`、`enabled`、`maxChars`（500）、`writable`、`entryId`；滑块是带 `role="switch"` 的 checkbox，textarea 带 `maxLength`，计数行写 `${字数} / 500`，超限时保存按钮禁用、Host 也会拒绝（`用户指令最多 500 个字符（当前 N）`）。保存返回 `{saved: true, restarting: true, enabled, chars}`，页面等路由恢复后重新载入。
 
 界面没有显示、也取不到的东西：
 

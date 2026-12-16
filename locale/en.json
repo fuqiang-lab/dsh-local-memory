@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Local project memory",
-    "description": "Keeps crash-safe project memory in .agents/memory as plain Markdown, merges turns with a chosen model, and adds a settings page for memory files, the user profile, and model selection.",
+    "description": "Keeps crash-safe project memory in .agents/memory as plain Markdown, merges turns with a chosen model, and adds a settings page for memory files, the user profile, a custom directive, and model selection.",
     "detail": "docs/DETAIL.md"
   }
 }

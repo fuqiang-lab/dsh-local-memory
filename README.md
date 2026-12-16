@@ -2,7 +2,7 @@
 
 DSH 项目记忆插件：在 `<project>/.agents/memory/` 留下零依赖可读的项目记忆——一天一篇 `YYYY-MM-DD.md`，每个任务/事件一个 `##` 小节，正文只写发生了什么（产物、结果、验证结果、踩坑），`cat` 就能读；崩溃最多丢“还没合并”，不丢已记录的轮次。
 
-按 [DESIGN-v2.md](DESIGN-v2.md) 实现。0.3.0 起包含**模型合并与 `project.md` 折叠**，以及一个设置页（记忆文件 / 用户画像 / 模型）；不配置模型时插件只 journal，不把任何项目文本发出去。0.4.0 增加**跨项目的全局记忆**（SQLite，项目摘要 + 最近项目的汇总），默认不进入系统提示词。
+按 [DESIGN-v2.md](DESIGN-v2.md) 实现。0.3.0 起包含**模型合并与 `project.md` 折叠**，以及一个设置页（记忆文件 / 用户画像 / 模型）；不配置模型时插件只 journal，不把任何项目文本发出去。0.4.0 增加**跨项目的全局记忆**（SQLite，项目摘要 + 最近项目的汇总），默认不进入系统提示词。0.5.0 增加**用户自定义指令**：设置页里写一段 500 字符以内的要求，用滑块决定是否注入系统提示词（默认关）。
 
 ## 工作方式
 
@@ -48,10 +48,12 @@ DSH session events
 - **调度**：journal 后按 `idleMs` 防抖、`maxTurns` 强制；失败退避 1m/5m/15m/1h，4 次后把 `last_merge.status` 记为 `stalled` 并等下一轮触发；`agent/created` 后台补合其他会话（`catchUpLimit`）；dispose 中止在途模型调用，不写迟到结果。
 - **读取**：system prompt 一行绝对路径指针；`memory_read` / `memory_status` / `profile_read`。状态含 pending、`as_of`、上次 merge/fold、模型是否 ready、调用预算，以及全局记忆库的项目数/汇总时间。
 - **用户画像**：`user.md` 由用户在设置页维护。写了内容之后，system prompt 追加一行画像指针（`memory-local:profile`，`profilePointer: false` 可关），模型需要了解用户偏好或背景时调用无参工具 `profile_read` 读取；文件不存在或只有空白时既不显示指针，工具也会明确回答“用户还没写”，不让模型编造。
+- **用户指令**：一段 500 字符以内的自定义要求，在设置页的“用户指令”标签里写，`userDirectiveEnabled` 滑块控制注入（默认关）。开启且正文非空时，system prompt 多出一个 section（`memory-local:directive`，order 7999），排在插件自己的记忆指针（8000）与画像指针（8001）**之前**，从下一次请求开始生效；正文逐字透传，不改写、不包壳。关掉或留空时 section 照旧注册但输出空串。
 - **全局记忆**：折叠落地后把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`，再用最近 `globalRecentProjects` 个项目的摘要汇总成一段 `globalDigestChars` 以内的摘要；`injectGlobalSummary=true` 时该汇总作为 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前）。默认关闭注入；没有模型或未确认 egress 时只存本地摘录，不发送任何文本。
-- **设置页**：Settings 里的“项目记忆”页，四个标签：
+- **设置页**：Settings 里的“项目记忆”页，五个标签：
   - 记忆文件：按工作区列出 `project.md` / `YYYY-MM-DD.md`，工作区下拉默认选中当前活跃会话（主视图）所在的工作区；点击条目在弹出窗口中查看正文；页面同时显示 `as_of`、pending、上次合并/折叠。工具栏和弹窗内都有 `A− / A+ / ↺` 字号按钮，字号在本地记住；
   - 用户画像：编辑共享的 `user.md`（默认 `$DSH_HOME/memory/user.md`），模板、字符上限、原子保存；
+  - 用户指令：自定义指令文本（上限 500 字符，带计数与超限提示）与注入滑块开关；
   - 模型：选择 DSH 已有 provider/model，或自定义 OpenAI 兼容接口；自定义接口可刷新 `/models` 列表后选择，保存后由 `configEditor` 写入 bundle 行并重启插件；
   - 全局记忆：注入开关、单个项目摘要字数上限、注入汇总字数上限、参与汇总的最近项目数；列出已存摘要的项目（可“重新摘要”/“移除”）、当前汇总正文与“立即重建汇总”。
 - **成本/出口**：`dailyCallBudget` 每日调用上限（合并与折叠都计、都受限）；`egressAcknowledged` 未确认时完全不调模型；日志只写 session/day/状态/条数。
@@ -159,6 +161,7 @@ Settings 中新增“项目记忆”入口（`settings.section`，id `local-memo
 
 - **记忆文件**：工作区下拉（来自 DSH workspace registry），默认选中当前活跃会话（主视图 Session，`retainedBy.mainView`）的工作目录；匹配不到时退回第一个项目，手动选择后不再跟随会话。列出 `project.md` 与日文件；点击文件条目在弹出窗口中查看正文；工具栏和弹窗内提供 `A− / A+ / ↺` 字号按钮（10–24px，选择会保存在浏览器本地）；显示 `as_of`、pending、坏行、上次 merge/fold。不能读取 `.pending.jsonl`、`.state.json` 等机器状态。
 - **用户画像**：编辑 `user.md`。默认位置 `$DSH_HOME/memory/user.md`，可用 `userProfilePath` 改到别处；文件由用户拥有，插件不自动改写。首次打开显示模板，保存时原子替换，上限 20000 字符。模型侧通过系统提示里的画像指针与 `profile_read` 使用它（保存后新会话或下一轮提示重新组装即生效，无需重启插件）。
+- **用户指令**：写下希望每次对话都遵守的要求（上限 500 字符，textarea 带 `maxLength`，Host 也会拒绝超长文本；计数行显示 `n / 500`，超限时保存按钮禁用）。滑块开关控制是否注入系统提示词，关闭后文字仍保存。保存走 `configEditor.edit` 写回 `userDirective` 与 `userDirectiveEnabled` 两个键并重启插件；正文里的 `$` 等符号保持字面量（`interpolate: false`）。
 - **模型**：
   - “使用 DSH 已有模型”：provider 来自 `ctx.llm.listProviders()`，模型来自 `listModels(provider)`；
   - “自定义接口”：填写 baseURL、API Key、模型；`刷新模型列表` 调用 `GET {baseURL}/models`，随后可下拉选择或手填；
@@ -218,6 +221,8 @@ egressAcknowledged: true
 | `readPointer` | `true` | 是否注入 system prompt 的项目记忆指针 |
 | `profilePointer` | `true` | 是否注入 system prompt 的用户画像指针（画像不存在/为空时不注入） |
 | `userProfilePath` | `null` | `user.md` 路径；null 时用 `$DSH_HOME/memory/user.md` |
+| `userDirectiveEnabled` | `false` | 是否把 `userDirective` 注入 system prompt（order 7999，位于记忆指针与画像指针之前） |
+| `userDirective` | `""` | 用户自定义指令原文；上限 500 字符，超长在归一化时截断并 warn |
 | `globalMemoryEnabled` | `true` | 是否维护全局记忆数据库 |
 | `globalMemoryPath` | `null` | 数据库路径；null 时用 `$DSH_HOME/memory/global-memory.db` |
 | `globalSummaryChars` | `500` | 单个项目摘要字数上限（50–4000） |
@@ -253,7 +258,7 @@ egressAcknowledged: true
 node --test "test/*.test.mjs"
 ```
 
-169 个用例覆盖：用户画像暴露（指针只在画像非空时出现、中英文案、开关、`profile_read` 有界/缺失/渲染、prompt section 注册），以及文件格式/小节查找与替换/围栏/结构校验（缺 `##`、多余 `##`、层级过深、小节内 `#`、frontmatter）、快照文件名的任意标题兜底、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/reminder 框架与转义/每会话每摘要只注入一次/拒绝与中止的 step 不动/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
+183 个用例覆盖：用户指令（500 字符截断与告警、开关/空白的静默条件、中英标题、section 在 order 7999 注册、`userDirective`/`saveUserDirective` 两个 handler、超限拒绝、非 profile 加载时只读、标签页滑块与计数渲染）、用户画像暴露（指针只在画像非空时出现、中英文案、开关、`profile_read` 有界/缺失/渲染、prompt section 注册），以及文件格式/小节查找与替换/围栏/结构校验（缺 `##`、多余 `##`、层级过深、小节内 `#`、frontmatter）、快照文件名的任意标题兜底、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/reminder 框架与转义/每会话每摘要只注入一次/拒绝与中止的 step 不动/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
 
 ## 已知限制
 

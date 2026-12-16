@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { readDaily, readProject } from './archive.js'
-import { GLOBAL_LIMITS } from './config.js'
+import { GLOBAL_LIMITS, USER_DIRECTIVE_MAX_CHARS } from './config.js'
 import { createGlobalStore, resolveGlobalDbPath } from './global-store.js'
 import { refreshGlobalMemory, rebuildGlobalDigest } from './global-summary.js'
 import { baseURLProblem, createModelCaller, listEndpointModels, modelLabel, modelSelection } from './model.js'
@@ -289,6 +289,48 @@ export function createHostApi({ ctx, config, entry, logger, store }) {
       throw new Error(`用户画像最多 ${PROFILE_MAX_CHARS} 个字符（当前 ${text.length}）`)
     }
     return await writeProfile(profilePath, text)
+  })
+
+  /**
+   * The user's own instruction: the text and its switch.
+   *
+   * `text` is the raw config value, not a template — an untouched switch and an
+   * empty textarea are both legitimate states, and the page shows them as they
+   * are. `writable` mirrors the other tabs: only a profile-loaded plugin can
+   * write its own config row back.
+   */
+  handle('userDirective', async () => ({
+    text: typeof config.userDirective === 'string' ? config.userDirective : '',
+    enabled: config.userDirectiveEnabled === true,
+    maxChars: USER_DIRECTIVE_MAX_CHARS,
+    writable: Boolean(findEntry()) && editor() !== undefined,
+    entryId: findEntry()?.options?.id ?? null,
+  }))
+
+  /**
+   * The limit is enforced here as well as in the textarea: the page's
+   * `maxLength` is a convenience a crafted request is not bound by, and this is
+   * the side that decides what lands in the profile's config file. Saving
+   * restarts the plugin, so the reply says so and the page waits for the route.
+   */
+  handle('saveUserDirective', async (args) => {
+    const editorService = editor()
+    const target = findEntry()
+    if (!target || editorService === undefined) {
+      throw new Error('这个插件不是从 profile 配置加载的，设置页无法保存配置')
+    }
+    const text = typeof args.text === 'string' ? args.text : ''
+    if (text.length > USER_DIRECTIVE_MAX_CHARS) {
+      throw new Error(`用户指令最多 ${USER_DIRECTIVE_MAX_CHARS} 个字符（当前 ${text.length}）`)
+    }
+    const enabled = args.enabled === true
+    await editorService.edit(target, current => {
+      const next = { ...(current ?? {}) }
+      next.userDirective = text
+      next.userDirectiveEnabled = enabled
+      return next
+    })
+    return { saved: true, restarting: true, enabled, chars: text.length }
   })
 
   handle('providers', async () => {

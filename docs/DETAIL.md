@@ -11,8 +11,9 @@
 - **只记发生的事**：小节正文只写做过什么、得到什么——`**产物：**`、`**结果：**`、`**验证结果：**`、`**要点 / 踩坑：**`；不写决策、理由、被否决的备选、下一步，也不写逐条时间戳。记忆的内容一律由侧写模型写，代码只给格式约束并做结构校验。
 - **折叠**：只把已完成的日文件折入 `project.md`（按主题分节）；frontmatter `as_of` 表示摘要折到哪一天；哈希账本发现被编辑过的旧日文件；冷启动用当天小节建 provisional 摘要（`as_of=昨天`），有旧日文件却缺摘要时报告 `needs-rebuild`。
 - **读取**：系统提示一行指针指向 `memory/project.md`；`memory_read` 读摘要或指定日文件，`memory_status` 报告 pending、as_of、上次合并/折叠、模型与 egress 状态；`profile_read` 读用户画像 `user.md`，画像非空时系统提示另加一行画像指针（`memory-local:profile`，order 8001，`profilePointer: false` 可关）。
+- **用户指令**：`userDirectiveEnabled` 为真且 `userDirective` 非空白时，系统提示最前面多一段 `memory-local:directive`（order 7999，`interpolate: false`），标题随 `language` 中英切换，正文逐字透传。上限 500 字符，超长截断并 warn；开关关闭或内容为空时该段输出空串。
 - **全局记忆**：折叠落地后，用同一模型把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`；再把最近 `globalRecentProjects` 个项目的摘要进一步浓缩成 ≤`globalDigestChars` 的汇总。`injectGlobalSummary=true` 时汇总以 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前），同一会话同一份摘要只注入一次；默认关闭。没有模型或未确认 egress 时只存本地摘录与逐行汇总，不发送任何文本；模型失败时保留上一版摘要。
-- **设置页**：Settings 中的“项目记忆”入口提供四个标签——查看项目记忆文件（工作区默认跟随当前活跃会话，点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）、配置全局记忆（注入开关、两处字数上限、最近项目数、查看/重建摘要与汇总）。模型与全局设置通过 `configEditor` 写回 bundle 行，保存后插件重启。
+- **设置页**：Settings 中的“项目记忆”入口提供五个标签——查看项目记忆文件（工作区默认跟随当前活跃会话，点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、写用户指令（滑块开关 + 500 字符上限）、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）、配置全局记忆（注入开关、两处字数上限、最近项目数、查看/重建摘要与汇总）。模型、用户指令与全局设置通过 `configEditor` 写回 bundle 行，保存后插件重启。
 - **安全写**：小节替换只改目标小节字节（按 `{标题, 序号}` 寻址）；覆盖前快照；原子替换；项目锁；结构校验区分“小节里多一个 `##`”“缺 `##`”“层级过深”“小节内出现 `#`”“带 frontmatter”；围栏里的 `#` 不算标题。
 
 ## 模型
@@ -67,6 +68,16 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 - **独立开关**：`profilePointer`（默认 `true`）。不复用 `readPointer`——那一行说的是项目，这一行说的是人；一个 Host 上许多项目共用同一份画像。
 - **工具 `profile_read`**：无参数，返回 `{found, path, text, truncated, totalChars, updatedAt, note}`（受 `maxReadChars` 约束，超限截断并标记）。画像不在 `.agents/memory` 下，所以不复用 `memory_read` 的路径校验；`found: false` 时 `note` 说明是没写过还是空白，渲染文本明确写“不要编造画像，需要就直接问用户”。
 - **时机**：指针在每次提示组装时同步解析（`profileTextIfAny`），因此在设置页保存后，下一个会话或下一轮提示即生效，不需要重启插件。
+
+## 用户指令
+
+一段只属于用户的要求，存在插件配置里（`userDirective`，≤500 字符），由 `userDirectiveEnabled` 滑块控制是否注入。它是插件唯一不由自己产出的提示词文本，因此三条约束单独成立：长度封顶、开关与内容两个条件都要满足才发声、位置排在插件其它附加内容之前。
+
+- **注入位置**：`systemPrompt.section` 的第一块（`memory-local:directive`，order 7999），在项目记忆指针（8000）与画像指针（8001）之前、DSH 工具文档（1000–5000）之后。`interpolate: false`，原文里的 `$VAR` 之类保持字面量。
+- **文案**：标题随 `language` 切换（`用户指令——…` / `User directive — …`），正文逐字透传，不包壳、不重写、不换行。
+- **静默条件**：开关为假、或 `trim()` 后为空，`text()` 返回 `''`；section 照旧注册，不占 token。
+- **长度**：`config.js` 归一化时超长截断并 warn；设置页 textarea 带 `maxLength`、计数行 `n / 500`、超限禁用保存；Host `saveUserDirective` 再校验一次，超限返回 `用户指令最多 500 个字符（当前 N）`。
+- **保存**：`configEditor.edit` 写入 `userDirective` 与 `userDirectiveEnabled` 两个键，回复 `{saved: true, restarting: true, enabled, chars}`；插件重启，页面等路由恢复后重新载入。插件不是从 profile 配置加载时，标签页只读并提示无法保存。
 
 ## 已知限制
 

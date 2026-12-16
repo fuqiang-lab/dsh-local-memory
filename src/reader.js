@@ -166,6 +166,7 @@ export function memoryStatus({ projectRoot, config, model, scheduler, global }) 
       readPointer: config.readPointer,
       profilePointer: config.profilePointer === true,
       injectGlobalSummary: config.injectGlobalSummary === true,
+      userDirectiveEnabled: config.userDirectiveEnabled === true,
     },
     model: model ?? null,
     global: global ?? null,

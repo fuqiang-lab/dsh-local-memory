@@ -32,8 +32,8 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '项目记忆',
       title: '项目记忆',
-      intro: '查看本项目的记忆文件、维护用户画像、选择合并模型，并配置跨项目的全局记忆。',
-      tabs: { files: '记忆文件', profile: '用户画像', model: '模型', global: '全局记忆' },
+      intro: '查看本项目的记忆文件、维护用户画像、选择合并模型、配置跨项目的全局记忆，并写下一段只属于你的用户指令。',
+      tabs: { files: '记忆文件', profile: '用户画像', model: '模型', global: '全局记忆', directive: '用户指令' },
       loading: '正在读取…',
       retry: '重试',
       refresh: '刷新',
@@ -151,12 +151,27 @@ window.__ModuleLoader__.load({
         modelLocal: '未配置模型：保存原文摘录，不发送任何数据',
         notWritableHint: '这个插件不是从 profile 配置加载的，设置页无法保存全局记忆设置。',
       },
+      directive: {
+        intro: '写下你希望每次对话都遵守的要求。它作为系统提示词的一段，排在插件提供的记忆指针与用户画像之前，从下一次请求开始生效。',
+        enable: '把用户指令注入系统提示词',
+        enableHint: '关闭后文字仍然保存，只是不再注入。默认关闭。',
+        label: '指令内容',
+        placeholder: '例如：回答用中文，先给结论；不要替我执行破坏性命令。',
+        charsHint: '字数上限（含），计数：',
+        overLimit: '超过上限',
+        save: '保存用户指令',
+        saved: '已保存，插件正在重启以应用新设置。',
+        restartSlow: '设置已保存；插件重启时间较长，稍后点“刷新”查看。',
+        empty: '指令为空。开关开着也不会注入任何内容。',
+        position: '注入位置：系统提示词，位于工具说明之后、记忆指针之前。',
+        notWritableHint: '这个插件不是从 profile 配置加载的，设置页无法保存用户指令。',
+      },
     }
     const en = {
       nav: 'Project memory',
       title: 'Project memory',
-      intro: 'Inspect this project’s memory files, maintain your user profile, choose the model used for merges, and configure cross-project global memory.',
-      tabs: { files: 'Files', profile: 'Profile', model: 'Model', global: 'Global' },
+      intro: 'Inspect this project’s memory files, maintain your user profile, choose the model used for merges, configure cross-project global memory, and write a directive of your own.',
+      tabs: { files: 'Files', profile: 'Profile', model: 'Model', global: 'Global', directive: 'Directive' },
       loading: 'Loading…',
       retry: 'Retry',
       refresh: 'Refresh',
@@ -273,6 +288,21 @@ window.__ModuleLoader__.load({
         model: 'Summary model',
         modelLocal: 'No model configured: a marked excerpt is stored, nothing is sent',
         notWritableHint: 'This plugin was not loaded from the profile, so global memory settings cannot be saved here.',
+      },
+      directive: {
+        intro: 'Write the requirements every conversation should follow. It becomes one section of the system prompt, ahead of the memory pointer and the user profile this plugin adds, and applies from the next request on.',
+        enable: 'Inject the user directive into the system prompt',
+        enableHint: 'When off, the text is kept but not injected. Off by default.',
+        label: 'Directive',
+        placeholder: 'For example: answer in Chinese, lead with the conclusion; never run a destructive command for me.',
+        charsHint: 'Inclusive limit, counted so far: ',
+        overLimit: 'over the limit',
+        save: 'Save directive',
+        saved: 'Saved; the plugin is restarting to apply the new settings.',
+        restartSlow: 'Saved; the plugin is taking long to restart. Press Refresh in a moment.',
+        empty: 'The directive is empty; an on switch injects nothing.',
+        position: 'Injected as a system prompt section, after the tool documentation and before the memory pointer.',
+        notWritableHint: 'This plugin was not loaded from the profile, so the directive cannot be saved here.',
       },
     }
 
@@ -474,6 +504,16 @@ window.__ModuleLoader__.load({
 .dlm-card{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
 .dlm-check{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
 .dlm-check input{margin-top:3px}
+.dlm-switch{display:flex;align-items:center;gap:10px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;max-width:680px}
+.dlm-switch input{appearance:none;-webkit-appearance:none;flex:0 0 auto;position:relative;width:36px;height:20px;margin:0;border-radius:10px;background:var(--dsw-alias-bg-layer-2);border:.5px solid var(--dsw-alias-border-l2);cursor:pointer;transition:background-color .12s ease,border-color .12s ease}
+.dlm-switch input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-label-secondary);transition:transform .12s ease,background-color .12s ease}
+.dlm-switch input:checked{background:var(--dsw-alias-brand-primary);border-color:transparent}
+.dlm-switch input:checked::after{transform:translateX(16px);background:var(--dsw-alias-label-inverse,#fff)}
+.dlm-switch input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dlm-switch input:disabled{cursor:default;opacity:.55}
+.dlm-switch input:disabled+.dlm-switch-text{cursor:default;opacity:.55}
+.dlm-switch-text{min-width:0}
+.dlm-textarea-short{width:100%;min-height:132px}
 .dlm-divider{height:.5px;background:var(--dsw-alias-border-l1);margin:2px 0}
 `
 
@@ -1497,6 +1537,166 @@ window.__ModuleLoader__.load({
     }
 
     // -----------------------------------------------------------------------
+    // Directive tab
+    // -----------------------------------------------------------------------
+    // The user's own instruction: one switch and one short text box. Unlike the
+    // profile tab this text lives in the config row, not in a file, so saving
+    // restarts the plugin — the same save/wait/reload cycle the global tab uses.
+    function DirectiveTab({ t }) {
+      const [state, reload] = useAsync(() => call('userDirective', {}), [], { patient: true })
+      const [text, setText] = React.useState(undefined)
+      const [enabled, setEnabled] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState(undefined)
+      const [problem, setProblem] = React.useState(undefined)
+      // A reload adopts the stored text; a re-render must not overwrite what
+      // the user is typing. The flag is what separates the two.
+      const adoptReload = React.useRef(true)
+
+      React.useEffect(() => {
+        if (state.status !== 'ready') return
+        const data = state.data ?? {}
+        if (text === undefined || adoptReload.current === true) {
+          adoptReload.current = false
+          setText(typeof data.text === 'string' ? data.text : '')
+          setEnabled(data.enabled === true)
+        }
+      }, [state, text])
+
+      const edit = change => {
+        adoptReload.current = true
+        setProblem(undefined)
+        setNotice(undefined)
+        change()
+      }
+
+      if (state.status === 'loading') return jsx(Loading, { t })
+      if (state.status === 'failed') return jsx(Failure, { t, error: state.error, onRetry: reload })
+      const data = state.data ?? {}
+      if (text === undefined) return jsx(Loading, { t })
+
+      const maxChars = data.maxChars ?? 500
+      const writable = data.writable === true
+      const over = text.length > maxChars
+      const blank = text.trim() === ''
+
+      async function save() {
+        setBusy(true)
+        setProblem(undefined)
+        setNotice(undefined)
+        try {
+          const result = await call('saveUserDirective', { text, enabled })
+          setNotice(t.directive.saved)
+          if (result?.restarting === true) {
+            // The reply lands before the plugin fiber has restarted; reading
+            // right away would show a false "cannot reach" screen.
+            setBusy(false)
+            if (await waitForRoute()) {
+              adoptReload.current = true
+              reload()
+            } else {
+              setProblem(t.directive.restartSlow)
+            }
+          }
+        } catch (error) {
+          setProblem(String(error?.message ?? error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return jsxs('div', {
+        className: 'dlm-panel',
+        children: [
+          jsx('p', { className: 'dlm-hint', children: t.directive.intro }),
+          jsx('p', { className: 'dlm-hint', children: t.directive.position }),
+          writable ? null : jsx('p', { className: 'dlm-hint', children: t.directive.notWritableHint }),
+
+          jsx('div', { className: 'dlm-divider' }),
+          jsxs('label', {
+            className: 'dlm-switch',
+            children: [
+              jsx('input', {
+                type: 'checkbox',
+                role: 'switch',
+                'aria-checked': enabled,
+                'aria-label': t.directive.enable,
+                checked: enabled,
+                disabled: busy || !writable,
+                onChange: event => {
+                  setEnabled(event.currentTarget.checked)
+                  setNotice(undefined)
+                  setProblem(undefined)
+                },
+              }),
+              jsx('span', { className: 'dlm-switch-text', children: t.directive.enable }),
+            ],
+          }),
+          jsx('p', { className: 'dlm-hint', children: t.directive.enableHint }),
+
+          jsxs('div', {
+            className: 'dlm-field',
+            children: [
+              jsx('span', { className: 'dlm-label', children: t.directive.label }),
+              jsx('textarea', {
+                className: 'dlm-textarea dlm-textarea-short',
+                value: text,
+                spellCheck: false,
+                maxLength: maxChars,
+                placeholder: t.directive.placeholder,
+                disabled: busy || !writable,
+                onChange: event => {
+                  setText(event.currentTarget.value)
+                  setNotice(undefined)
+                  setProblem(undefined)
+                },
+              }),
+              jsx('p', {
+                className: over ? 'dlm-error' : 'dlm-hint',
+                children: `${t.directive.charsHint}${text.length} / ${maxChars}`
+                  + (over ? ` · ${t.directive.overLimit}` : ''),
+              }),
+              enabled && blank ? jsx('p', { className: 'dlm-hint', children: t.directive.empty }) : null,
+            ],
+          }),
+
+          problem === undefined ? null : jsx('p', { className: 'dlm-error', children: problem }),
+          notice === undefined ? null : jsx('p', { className: 'dlm-ok', children: notice }),
+          jsxs('div', {
+            className: 'dlm-row',
+            children: [
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                'data-variant': 'primary',
+                disabled: busy || !writable || over,
+                onClick: save,
+                children: t.directive.save,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy,
+                onClick: () => edit(() => {
+                  setText(typeof data.text === 'string' ? data.text : '')
+                  setEnabled(data.enabled === true)
+                }),
+                children: t.profile.discard,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'dlm-button',
+                disabled: busy,
+                onClick: reload,
+                children: t.refresh,
+              }),
+            ],
+          }),
+        ],
+      })
+    }
+
+    // -----------------------------------------------------------------------
     // Section shell
     // -----------------------------------------------------------------------
     function SettingsSection({ locale: bound, useSessions }) {
@@ -1518,6 +1718,7 @@ window.__ModuleLoader__.load({
         ['profile', t.tabs.profile, ProfileTab],
         ['model', t.tabs.model, ModelTab],
         ['global', t.tabs.global, GlobalTab],
+        ['directive', t.tabs.directive, DirectiveTab],
       ]
       const Active = tabs.find(row => row[0] === tab)?.[2] ?? FilesTab
 

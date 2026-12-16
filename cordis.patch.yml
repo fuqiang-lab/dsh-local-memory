@@ -7,7 +7,8 @@
 #   agent/created   → create .agents/README.md + memory/, pin the session day/root
 #   idle/maxTurns   → merge pending turns into the day file, then fold finished days
 #   fold landed     → refresh the project summary in the global SQLite database
-#   system prompt   → one pointer line to memory/project.md
+#   system prompt   → one pointer line to memory/project.md, the profile pointer,
+#                     and the user's own directive (userDirective, order 7999)
 #   agent/pre-step  → the global digest as a `<system-reminder>` user message,
 #                     after the user's text (only when injectGlobalSummary is on)
 #   tools           → memory_read / memory_status
@@ -62,6 +63,13 @@
         # message after the user's own text and above the runtime-context snapshot — once per
         # session per digest. The settings page has the same switch.
         injectGlobalSummary: false
+        # --- The user's own instruction ---
+        # One paragraph of your own text that enters the system prompt ahead of
+        # everything else this plugin adds. Off by default; the settings page's
+        # 用户指令 tab writes both keys.
+        userDirectiveEnabled: false
+        # Capped at 500 characters; a longer value is truncated with a warning.
+        userDirective: ""
         skipSubagents: true
         # export = keep the archive out of git; commit = explicit opt-in
         gitMode: export

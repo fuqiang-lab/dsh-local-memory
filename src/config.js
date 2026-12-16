@@ -30,6 +30,10 @@ export const DEFAULTS = Object.freeze({
   readPointer: true,
   profilePointer: true,
   userProfilePath: null,
+  // The user's own instruction: one free-text paragraph that goes into the
+  // system prompt ahead of everything this plugin contributes. Off by default.
+  userDirectiveEnabled: false,
+  userDirective: '',
   // Global memory: one SQLite file outside every project (see global-store.js).
   globalMemoryEnabled: true,
   globalMemoryPath: null,
@@ -79,6 +83,15 @@ export const GLOBAL_LIMITS = Object.freeze({
 })
 
 /**
+ * Hard ceiling on the user's own instruction.
+ *
+ * The text is spent out of every request's prompt budget, so it is capped
+ * rather than trusted. A longer value is truncated with a warning instead of
+ * being rejected: a config that cannot be read is worse than a shortened one.
+ */
+export const USER_DIRECTIVE_MAX_CHARS = 500
+
+/**
  * @param {object|undefined} raw the bundle row's `config`
  * @returns {{config: object, warnings: string[]}}
  */
@@ -117,6 +130,17 @@ export function resolveConfig(raw) {
   if (config.globalMemoryPath === '') config.globalMemoryPath = null
   config.globalMemoryEnabled = config.globalMemoryEnabled !== false
   config.injectGlobalSummary = config.injectGlobalSummary === true
+  config.userDirectiveEnabled = config.userDirectiveEnabled === true
+  if (typeof config.userDirective !== 'string') {
+    if (config.userDirective !== null && config.userDirective !== undefined) {
+      warnings.push('userDirective must be a string; ignoring it')
+    }
+    config.userDirective = ''
+  }
+  if (config.userDirective.length > USER_DIRECTIVE_MAX_CHARS) {
+    warnings.push(`userDirective is longer than ${USER_DIRECTIVE_MAX_CHARS} characters; truncated`)
+    config.userDirective = config.userDirective.slice(0, USER_DIRECTIVE_MAX_CHARS)
+  }
 
   if (config.mergeEnabled !== true && config.mergeEnabled !== false && config.mergeEnabled !== 'auto') {
     warnings.push('mergeEnabled must be true, false, or "auto"; using "auto"')

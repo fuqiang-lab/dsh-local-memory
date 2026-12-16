@@ -571,6 +571,32 @@ export function createRuntime({
     ].join('\n')
   }
 
+  /**
+   * The user's own instruction, as it enters the system prompt.
+   *
+   * Two gates, both needed: the switch (`userDirectiveEnabled`) is the user's
+   * choice to have this text at all, and a blank body is not an instruction.
+   * The text is passed through verbatim — it is the user speaking to the
+   * model, so this plugin wraps it in nothing and rewrites nothing; the
+   * surrounding section header only says who is talking. `interpolate: false`
+   * on the section keeps `$VAR` in the user's prose literal.
+   */
+  const userDirective = () => {
+    if (config.userDirectiveEnabled !== true) return ''
+    const body = typeof config.userDirective === 'string' ? config.userDirective.trim() : ''
+    if (body === '') return ''
+    if (config.language === 'en') {
+      return [
+        'User directive — written by the user in the memory plugin settings, addressed to you directly, and standing for this session:',
+        body,
+      ].join('\n')
+    }
+    return [
+      '用户指令——由用户在记忆插件设置页写下、直接对你提出，在本次会话中始终有效：',
+      body,
+    ].join('\n')
+  }
+
   const modelInfo = () => ({
     configured: caller?.selection?.route !== undefined,
     label: caller?.label ?? 'not configured',
@@ -604,6 +630,7 @@ export function createRuntime({
     onAgentCreated,
     pointerForSession,
     profilePointer,
+    userDirective,
     readProfileForAgent,
     globalReminder,
     globalStatus,
@@ -711,6 +738,27 @@ export function apply(ctx, rawConfig) {
       logger.warn?.(`memory-local: session/event hook failed: ${errorMessage(error)}`)
     }
   })
+
+  // The user's own instruction comes first of the three: it is a human talking
+  // to the model, where the pointer and the profile are references the model
+  // may consult. Order 7999 sits ahead of 8000/8001 and still after the tool
+  // documentation (TOOL_* 1000–3000, MCP 3100, TOOLS_SDK 5000); it does not
+  // touch the 500–800 band DSH keeps for its own policies. Off by default, and
+  // '' while the switch is off or the text is blank, so the section can stay
+  // registered and cost nothing.
+  if (typeof ctx.systemPrompt?.section === 'function') {
+    try {
+      const dispose = ctx.systemPrompt.section({
+        name: 'memory-local:directive',
+        order: 7999,
+        interpolate: false,
+        text: () => runtime.userDirective(),
+      })
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (error) {
+      logger.warn?.(`memory-local: directive section unavailable: ${errorMessage(error)}`)
+    }
+  }
 
   // The pointer is a prompt section, not an injected message: it costs no turn
   // history and no dedupe bookkeeping. It resolves its project per assembly
