@@ -4,10 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { apply } from '../index.js'
 
 test('the settings route waits for the webServer service instead of reading it at apply time', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-apply-'))
+  const root = fixtureDir('dsh-mem-apply-')
   const routes = new Map()
   const webServer = {
     register(route) {
@@ -61,12 +62,12 @@ test('the settings route waits for the webServer service instead of reading it a
         // teardown
       }
     }
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-apply-', root)
   }
 })
 
 function sectionFixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-apply2-'))
+  const root = fixtureDir('dsh-mem-apply2-')
   const sections = []
   const effects = []
   const listeners = []
@@ -111,7 +112,7 @@ function sectionFixture() {
           // teardown
         }
       }
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-apply2-', root)
     },
   }
 }
@@ -125,8 +126,9 @@ test('the profile section only speaks once a profile exists, and never when swit
     assert.equal(profileSection.text(), '')
     fs.writeFileSync(on.config.userProfilePath, '# 用户画像\n- 叫我 fq。\n', 'utf8')
     const pointer = profileSection.text()
-    assert.ok(pointer.includes(on.config.userProfilePath))
     assert.match(pointer, /profile_read/)
+    assert.equal(pointer.includes(on.config.userProfilePath), false)
+    assert.doesNotMatch(pointer, /user\.md|\.dsh[\\/]/i)
   } finally {
     on.cleanup()
   }

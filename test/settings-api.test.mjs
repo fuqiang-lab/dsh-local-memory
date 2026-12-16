@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { upsertSegment, writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
@@ -14,7 +15,7 @@ import { createHostApi } from '../src/settings-api.js'
 const NOW = new Date('2026-12-13T12:00:00+08:00')
 
 function fixture({ withModel = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-settings-'))
+  const root = fixtureDir('dsh-mem-settings-')
   const profilePath = path.join(root, 'user.md')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
@@ -81,7 +82,7 @@ function fixture({ withModel = false } = {}) {
   }
   const handlers = createHostApi({ ctx, config, entry, logger: { info: () => {}, warn: () => {} } })
   const call = (method, args = {}) => handlers.get(method)(args)
-  return { root, profilePath, paths, config, ctx, handlers, call, edits, credentialStore, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, profilePath, paths, config, ctx, handlers, call, edits, credentialStore, cleanup: () => recycleFixture('dsh-mem-settings-', root) }
 }
 
 test('overview lists workspaces and the current model', async () => {

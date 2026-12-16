@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture, recycleFixtureFile } from './recycle-fixture.mjs'
 import { readLockSync } from '../src/lock.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
 import {
@@ -15,10 +16,10 @@ import {
 } from '../src/pending.js'
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-journal-'))
+  const root = fixtureDir('dsh-mem-journal-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
-  return { root, paths, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, paths, cleanup: () => recycleFixture('dsh-mem-journal-', root) }
 }
 
 function record(overrides = {}) {
@@ -114,11 +115,11 @@ test('a busy journal lock sends the record to .pending.emergency', () => {
 })
 
 test('recoverEmergency moves records back into the journal', () => {
-  const { paths, cleanup } = fixture()
+  const { root, paths, cleanup } = fixture()
   foreignLock(paths)
   try {
     appendPending(paths, [record()], { timeoutMs: 10 })
-    fs.rmSync(paths.pendingLock, { force: true })
+    recycleFixtureFile('dsh-mem-journal-', '.agents/memory/.pending.lock', root)
     const recovered = recoverEmergency(paths)
     assert.equal(recovered.status, 'recovered')
     assert.equal(recovered.recovered, 1)

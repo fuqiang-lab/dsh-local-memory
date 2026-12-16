@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { createRuntime } from '../index.js'
 import { writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
@@ -53,7 +54,7 @@ test('the message carries a snapshot source and one text part', () => {
 })
 
 function fixture(overrides = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-reminder-'))
+  const root = fixtureDir('dsh-mem-reminder-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
   writeProject(paths, { body: '## 项目\n- 提醒测试。', asOf: '2026-12-13', generator: 'test/0.4.2', now: NOW })
@@ -74,7 +75,7 @@ function fixture(overrides = {}) {
     cleanup: () => {
       runtime.dispose()
       store.close()
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-reminder-', root)
     },
   }
 }

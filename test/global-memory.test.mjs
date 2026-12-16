@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { upsertSegment, writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { createGlobalStore, resolveGlobalDbPath } from '../src/global-store.js'
@@ -23,7 +24,7 @@ const NOW = new Date('2026-12-13T12:00:00+08:00')
 const quiet = { info: () => {}, warn: () => {} }
 
 function project(body, { asOf = '2026-12-12' } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-global-'))
+  const root = fixtureDir('dsh-mem-global-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
   upsertSegment(paths, {
@@ -39,12 +40,12 @@ function project(body, { asOf = '2026-12-12' } = {}) {
     generator: 'test/0.4.0',
     now: NOW,
   })
-  return { root, paths, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, paths, cleanup: () => recycleFixture('dsh-mem-global-', root) }
 }
 
 function dbFile() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-globaldb-'))
-  return { file: path.join(dir, 'global-memory.db'), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) }
+  const dir = fixtureDir('dsh-mem-globaldb-')
+  return { file: path.join(dir, 'global-memory.db'), cleanup: () => recycleFixture('dsh-mem-globaldb-', dir) }
 }
 
 function config(overrides = {}) {

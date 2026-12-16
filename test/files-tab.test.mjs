@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { archivePaths, ensureLayout } from '../src/paths.js'
@@ -145,7 +146,7 @@ function respond(status, body) {
  * active Session works in `zeta`, so a first-project default would show `alpha`.
  */
 function fixture() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-files-'))
+  const home = fixtureDir('dsh-mem-files-')
   const roots = { alpha: path.join(home, 'alpha'), zeta: path.join(home, 'zeta') }
   for (const [title, root] of Object.entries(roots)) {
     fs.mkdirSync(root, { recursive: true })
@@ -182,7 +183,7 @@ function fixture() {
     roots,
     cleanup: () => {
       globalThis.fetch = restore
-      fs.rmSync(home, { recursive: true, force: true })
+      recycleFixture('dsh-mem-files-', home)
     },
   }
 }

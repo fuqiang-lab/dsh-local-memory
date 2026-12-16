@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { apply, createRuntime } from '../index.js'
 import { DEFAULTS, USER_DIRECTIVE_MAX_CHARS, resolveConfig } from '../src/config.js'
 import { createHostApi } from '../src/settings-api.js'
@@ -23,7 +24,7 @@ const NOW = new Date('2026-12-13T12:00:00+08:00')
 const quiet = { info: () => {}, warn: () => {} }
 
 function tempRoot() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-directive-'))
+  return fixtureDir('dsh-mem-directive-')
 }
 
 test('the directive defaults to off and empty, and is exported as a 500-character cap', () => {
@@ -41,7 +42,7 @@ test('a directive longer than the cap is truncated with a warning', () => {
     assert.equal(config.userDirective, long.slice(0, USER_DIRECTIVE_MAX_CHARS))
     assert.equal(warnings.some(warning => /500/.test(warning)), true, 'the truncation is reported')
   } finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-directive-', root)
   }
 })
 
@@ -57,7 +58,7 @@ test('a non-string directive is dropped rather than coerced', () => {
     assert.equal(absent.config.userDirective, '')
     assert.equal(absent.warnings.some(warning => /userDirective/.test(warning)), false)
   } finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-directive-', root)
   }
 })
 
@@ -68,7 +69,7 @@ test('the switch is a strict boolean, not a truthy value', () => {
     assert.equal(resolveConfig({ projectRoot: root, userDirectiveEnabled: 1 }).config.userDirectiveEnabled, false)
     assert.equal(resolveConfig({ projectRoot: root, userDirectiveEnabled: true }).config.userDirectiveEnabled, true)
   } finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-directive-', root)
   }
 })
 
@@ -93,7 +94,7 @@ function runtimeFixture(overrides = {}) {
     config,
     runtime,
     warnings,
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    cleanup: () => recycleFixture('dsh-mem-directive-', root),
   }
 }
 
@@ -119,7 +120,7 @@ test('the directive section speaks only when the switch is on and the text is no
   try {
     const text = on.runtime.userDirective()
     assert.equal(text.includes('回答用中文，先给结论。'), true)
-    assert.match(text, /用户指令/)
+    assert.match(text, /用户下达的指令，必须遵守（不与更高优先级的指令冲突时）：/)
     // Verbatim: no wrapping, no rewriting of what the user wrote.
     assert.equal(text.split('\n').at(-1), '回答用中文，先给结论。')
   } finally {
@@ -171,7 +172,7 @@ function hostFixture(overrides = {}) {
     edits,
     handlers,
     call: (method, args = {}) => handlers.get(method)(args),
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    cleanup: () => recycleFixture('dsh-mem-directive-', root),
   }
 }
 
@@ -244,7 +245,7 @@ test('a plugin not loaded from the profile cannot save the directive', async () 
     assert.equal(refused.saved, undefined)
     assert.match(String(refused.problem), /无法保存配置/)
   } finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-directive-', root)
   }
 })
 
@@ -440,7 +441,7 @@ function pageFixture({ saved = { text: '', enabled: false } } = {}) {
     handlers,
     cleanup: () => {
       globalThis.fetch = restore
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-directive-', root)
     },
   }
 }

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import {
   DayFullError,
   pruneHistory,
@@ -21,10 +22,10 @@ import { historySlug } from '../src/headings.js'
 const DAY = '2026-12-12'
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-archive-'))
+  const root = fixtureDir('dsh-mem-archive-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
-  return { root, paths, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, paths, cleanup: () => recycleFixture('dsh-mem-archive-', root) }
 }
 
 const OPTIONS = { generator: 'test/0.1.0', historyKeep: 10 }

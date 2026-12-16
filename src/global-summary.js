@@ -342,14 +342,14 @@ export function describeDigest({ digest, language = 'zh' }) {
   if (language === 'en') {
     return [
       `Global memory: digest of the ${count} most recent project(s), updated ${when}.`,
-      'It is condensed, not authoritative: the project archive under .agents/memory is the source of truth.',
+      'It is condensed, not authoritative: call memory_read to consult the current project\'s memory.',
       '',
       body,
     ].join('\n')
   }
   return [
     `全局记忆：最近 ${count} 个项目的汇总，更新于 ${when}。`,
-    '它是浓缩后的提示，不是权威内容；当前项目的权威记忆在 .agents/memory 里。',
+    '它是浓缩后的提示，不是权威内容；当前项目的记忆请调用 memory_read 查询。',
     '',
     body,
   ].join('\n')

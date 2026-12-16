@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { readDaily, upsertSegment } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { listSegments } from '../src/markdown.js'
@@ -18,14 +19,14 @@ const DAY = '2026-12-13'
 const SESSION = 'session-a'
 
 function fixture(overrides = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-merge-'))
+  const root = fixtureDir('dsh-mem-merge-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
   const config = {
     ...resolveConfig({}).config,
     ...overrides,
   }
-  return { root, paths, config, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, paths, config, cleanup: () => recycleFixture('dsh-mem-merge-', root) }
 }
 
 function record({ turn = 1, part = 0, text = 'user: 做记忆插件', phase = 'complete', kind = 'turn', id } = {}) {

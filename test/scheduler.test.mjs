@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { createRuntime } from '../index.js'
 import { readProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
@@ -36,7 +37,7 @@ function caller(complete = async () => '## 把这一轮的活干完了\n\n- **�
 }
 
 function fixture({ overrides = {}, modelCaller = caller() } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-sched-'))
+  const root = fixtureDir('dsh-mem-sched-')
   const ctx = { get: () => undefined, on: () => () => {}, effect: () => () => {} }
   const logger = { info: () => {}, warn: () => {} }
   const config = {
@@ -62,10 +63,10 @@ function fixture({ overrides = {}, modelCaller = caller() } = {}) {
     runtime,
     session,
     agent,
-    // Close the database first: on Windows an open handle makes rmSync fail.
+    // Close the database first so the shell can recycle the fixture.
     cleanup: () => {
       store.close()
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-sched-', root)
     },
   }
 }

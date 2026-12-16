@@ -4,10 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { acquireLock, acquireLockSync, readLockSync } from '../src/lock.js'
 
+const roots = []
+test.after(() => {
+  for (const dir of roots) recycleFixture('dsh-mem-lock-', dir)
+})
+
 function freshLock(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-lock-'))
+  const dir = fixtureDir('dsh-mem-lock-')
+  roots.push(dir)
   return { dir, file: path.join(dir, `${name}.lock`) }
 }
 

@@ -19,6 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { createRuntime } from '../index.js'
 import { readDaily, readProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
@@ -73,7 +74,7 @@ function modelAnswer(sectionTitle, marker) {
 }
 
 function fixture({ failOnCall = -1 } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-sim-'))
+  const root = fixtureDir('dsh-mem-sim-')
   const ctx = { get: () => undefined, on: () => () => {}, effect: () => () => {} }
   const warns = []
   const logger = { info: () => {}, warn: (...args) => warns.push(args.map(String).join(' ')) }
@@ -278,7 +279,7 @@ test('30 days: three sessions a day, a midnight crossing, a human edit, a failur
   } finally {
     runtime.dispose()
     store.close()
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-sim-', root)
   }
 })
 
@@ -318,6 +319,6 @@ test('the hash ledger re-folds a day that a human edited after it was folded', a
   } finally {
     runtime.dispose()
     store.close()
-    fs.rmSync(root, { recursive: true, force: true })
+    recycleFixture('dsh-mem-sim-', root)
   }
 })

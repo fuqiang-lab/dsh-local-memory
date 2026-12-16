@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { createGlobalStore } from '../src/global-store.js'
@@ -138,7 +139,7 @@ function byText(tree, text) {
 }
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-tab-'))
+  const root = fixtureDir('dsh-mem-tab-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
   writeProject(paths, { body: '## 项目\n- 设置页全局记忆测试。', asOf: '2026-12-12', generator: 'test/0.4.0', now: NOW })
@@ -199,7 +200,7 @@ function fixture() {
     cleanup: () => {
       globalThis.fetch = restore
       store.close()
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-tab-', root)
     },
   }
 }

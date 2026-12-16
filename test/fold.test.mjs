@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { readProject, upsertSegment, writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
 import { foldProject } from '../src/fold.js'
@@ -15,11 +16,11 @@ const TODAY = '2026-12-13'
 const NOW = new Date('2026-12-13T12:00:00+08:00')
 
 function fixture(overrides = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-fold-'))
+  const root = fixtureDir('dsh-mem-fold-')
   const paths = archivePaths(root)
   ensureLayout(paths, { gitMode: 'export' })
   const config = { ...resolveConfig({}).config, ...overrides }
-  return { root, paths, config, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, paths, config, cleanup: () => recycleFixture('dsh-mem-fold-', root) }
 }
 
 function caller(complete) {

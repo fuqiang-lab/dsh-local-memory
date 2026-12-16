@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+import { fixtureDir, recycleFixture } from './recycle-fixture.mjs'
 import { createRuntime } from '../index.js'
 import { readDaily, readProject, upsertSegment, writeProject } from '../src/archive.js'
 import { resolveConfig } from '../src/config.js'
@@ -32,7 +33,7 @@ function turnEvents(reason = 'completed') {
 }
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mem-runtime-'))
+  const root = fixtureDir('dsh-mem-runtime-')
   const errors = []
   const ctx = {
     get: () => undefined,
@@ -62,10 +63,10 @@ function fixture() {
     runtime,
     session,
     agent,
-    // Close the database first: on Windows an open handle makes rmSync fail.
+    // Close the database first so the shell can recycle the fixture.
     cleanup: () => {
       store.close()
-      fs.rmSync(root, { recursive: true, force: true })
+      recycleFixture('dsh-mem-runtime-', root)
     },
   }
 }
@@ -83,6 +84,43 @@ test('agent/created prepares README, memory dirs, and pins the session', () => {
     assert.equal(state.sessions['session-abc123'].section, null)
   } finally {
     cleanup()
+  }
+})
+
+test('the project pointer and memory_read direct reads by tool and file name, not archive location', async () => {
+  for (const language of ['zh', 'en']) {
+    const { runtime, session, cleanup } = fixture()
+    try {
+      runtime.onAgentCreated({ agent: { session } })
+      const pointer = runtime.pointerForSession(session)
+      assert.match(pointer, /memory_read/)
+      assert.match(pointer, /YYYY-MM-DD\.md/)
+      assert.doesNotMatch(pointer, /[a-zA-Z]:[\\/]|\.agents|[\\/]memory[\\/]/)
+      runtime.onAgentCreated({ agent: { session } })
+      assert.equal(runtime.pointerForSession(session), pointer)
+      const read = runtime.readForAgent({ session })
+      assert.equal(read.found, false)
+      assert.doesNotMatch(read.note, /[a-zA-Z]:[\\/]/)
+    } finally {
+      cleanup()
+    }
+  }
+})
+
+test('the project pointer directs the model to its read tool without exposing archive locations', () => {
+  for (const language of ['zh', 'en']) {
+    const f = fixture({ language })
+    try {
+      f.runtime.onAgentCreated({ agent: { session: f.session } })
+      const pointer = f.runtime.pointerForSession(f.session)
+      assert.match(pointer, /memory_read/)
+      assert.match(pointer, /YYYY-MM-DD\.md/)
+      assert.doesNotMatch(pointer, /[a-zA-Z]:[\\/]|\.agents|[\\/]memory[\\/]/)
+      assert.equal(pointer.includes(f.root), false)
+      f.runtime.onAgentCreated({ agent: { session: f.session } })
+    } finally {
+      f.cleanup()
+    }
   }
 })
 
@@ -156,7 +194,9 @@ test('the pointer names the archive only after the layout exists', () => {
     const pointer = runtime.pointerForSession(session)
     assert.match(pointer, /project\.md/)
     assert.match(pointer, /按主题分节/)
-    assert.ok(pointer.includes(path.join(root, '.agents', 'memory', 'project.md')))
+    assert.equal(pointer.includes(root), false)
+    assert.match(pointer, /memory_read/)
+    assert.match(pointer, /YYYY-MM-DD\.md/)
   } finally {
     cleanup()
   }
@@ -225,7 +265,9 @@ test('memory_status reports the journal and the curated files', () => {
     })
 
     const status = runtime.statusForAgent({ session })
-    assert.equal(status.root, root)
+    assert.equal('root' in status, false)
+    assert.equal('archive' in status, false)
+    assert.equal(JSON.stringify(status).includes(root), false)
     assert.equal(status.exists, true)
     assert.equal(status.pending.total, 1)
     assert.equal(status.daily.length, 1)
