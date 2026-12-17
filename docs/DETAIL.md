@@ -10,7 +10,7 @@
 - **合并**：空闲或达到 `maxTurns` 后，用所选模型把 pending 轮次改写成当天文件里的一个小节（`## 任务/事件标题` + 粗体标签要点）；只接受结构合规（一个小节一个 `##`、层级不深于 `###`、无 frontmatter）、有界、非空的输出；不合规重问一次；人工编辑冲突时不覆盖。
 - **只记发生的事**：小节正文只写做过什么、得到什么——`**产物：**`、`**结果：**`、`**验证结果：**`、`**要点 / 踩坑：**`；不写决策、理由、被否决的备选、下一步，也不写逐条时间戳。记忆的内容一律由侧写模型写，代码只给格式约束并做结构校验。
 - **折叠**：只把已完成的日文件折入 `project.md`（按主题分节）；frontmatter `as_of` 表示摘要折到哪一天；哈希账本发现被编辑过的旧日文件；冷启动用当天小节建 provisional 摘要（`as_of=昨天`），有旧日文件却缺摘要时报告 `needs-rebuild`。
-- **读取**：系统提示一行指针指向 `memory/project.md`；`memory_read` 读摘要或指定日文件，`memory_status` 报告 pending、as_of、上次合并/折叠、模型与 egress 状态；`profile_read` 读用户画像 `user.md`，画像非空时系统提示另加一行画像指针（`memory-local:profile`，order 8001，`profilePointer: false` 可关）。
+- **读取**：系统提示一行指针指向 `memory/project.md`；`memory_read` 读摘要、指定日文件或最近几天的日文件（可选 `recentDays: 1–7`），`memory_status` 报告 pending、as_of、上次合并/折叠、模型与 egress 状态；`profile_read` 读用户画像 `user.md`，画像非空时系统提示另加一行画像指针（`memory-local:profile`，order 8001，`profilePointer: false` 可关）。
 - **用户指令**：`userDirectiveEnabled` 为真且 `userDirective` 非空白时，系统提示最前面多一段 `memory-local:directive`（order 7999，`interpolate: false`），标题随 `language` 中英切换，正文逐字透传。上限 500 字符，超长截断并 warn；开关关闭或内容为空时该段输出空串。
 - **全局记忆**：折叠落地后，用同一模型把该项目的 `project.md` 浓缩成一段摘要（默认 ≤500 字）写入 `$DSH_HOME/memory/global-memory.db`；再把最近 `globalRecentProjects` 个项目的摘要进一步浓缩成 ≤`globalDigestChars` 的汇总。`injectGlobalSummary=true` 时汇总以 `<system-reminder>` 用户消息注入到用户提示词之后（DSH 运行上下文快照之前），同一会话同一份摘要只注入一次；默认关闭。没有模型或未确认 egress 时只存本地摘录与逐行汇总，不发送任何文本；模型失败时保留上一版摘要。
 - **设置页**：Settings 中的“项目记忆”入口提供五个标签——查看项目记忆文件（工作区默认跟随当前活跃会话，点击条目弹出查看，支持 A−/A+ 字号）、编辑共享 `user.md` 用户画像、写用户指令（滑块开关 + 500 字符上限）、选择 DSH 已有模型或自定义 OpenAI 兼容接口（可刷新 `/models` 列表）、配置全局记忆（注入开关、两处字数上限、最近项目数、查看/重建摘要与汇总）。模型、用户指令与全局设置通过 `configEditor` 写回 bundle 行，保存后插件重启。
@@ -35,7 +35,7 @@ model: { baseURL: https://host/v1, apiKeyRef: KEY_ENV_NAME, model: your-model }
 1. 启用插件后新开一个会话；轮次结束时 journal 增长（无需模型）。
 2. “记住…”会额外产生显式记录。
 3. 配置模型并确认 egress 后，空闲 `idleMs` 或达到 `maxTurns` 时自动合并；失败退避重试，pending 保留。
-4. 模型可用 `memory_status` 确认归档状态，用 `memory_read` 读取摘要或某天细节。
+4. 模型可用 `memory_status` 确认归档状态，用 `memory_read` 读取摘要或某天细节；传 `recentDays: 1–7` 可一次读取最近 N 个有记录的日文件。
 5. 打开 `.agents/README.md`，它告诉下一个 Agent 先读什么、哪些文件可以删。
 
 ## 全局记忆

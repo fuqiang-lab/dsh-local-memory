@@ -2,7 +2,7 @@
 
 DSH 项目记忆插件：在 `<project>/.agents/memory/` 留下零依赖可读的项目记忆——一天一篇 `YYYY-MM-DD.md`，每个任务/事件一个 `##` 小节，正文只写发生了什么（产物、结果、验证结果、踩坑），`cat` 就能读；崩溃最多丢“还没合并”，不丢已记录的轮次。
 
-按 [DESIGN-v2.md](DESIGN-v2.md) 实现。0.3.0 起包含**模型合并与 `project.md` 折叠**，以及一个设置页（记忆文件 / 用户画像 / 模型）；不配置模型时插件只 journal，不把任何项目文本发出去。0.4.0 增加**跨项目的全局记忆**（SQLite，项目摘要 + 最近项目的汇总），默认不进入系统提示词。0.5.0 增加**用户自定义指令**：设置页里写一段 500 字符以内的要求，用滑块决定是否注入系统提示词（默认关）。0.6.0 **加固模型工具的返回边界与参数校验**：`memory_read` / `memory_status` / `profile_read` 改为白名单 JSON DTO 与严格嵌套 schema，不回显路径、会话标识或原始错误，安装版校验器的参数错误统一为固定 `INVALID_ARGS` 响应。
+按 [DESIGN-v2.md](DESIGN-v2.md) 实现。0.3.0 起包含**模型合并与 `project.md` 折叠**，以及一个设置页（记忆文件 / 用户画像 / 模型）；不配置模型时插件只 journal，不把任何项目文本发出去。0.4.0 增加**跨项目的全局记忆**（SQLite，项目摘要 + 最近项目的汇总），默认不进入系统提示词。0.5.0 增加**用户自定义指令**：设置页里写一段 500 字符以内的要求，用滑块决定是否注入系统提示词（默认关）。0.6.0 **加固模型工具的返回边界与参数校验**：`memory_read` / `memory_status` / `profile_read` 改为白名单 JSON DTO 与严格嵌套 schema，不回显路径、会话标识或原始错误，安装版校验器的参数错误统一为固定 `INVALID_ARGS` 响应。0.7.0 给 `memory_read` 增加可选 `recentDays`（1–7）：一次读取最近 N 个有记录的日文件，受同一总预算约束并标注截断与遗漏，不新增工具、不改变无参/按日读取。
 
 ## 工作方式
 
@@ -139,7 +139,7 @@ $DSH_HOME/memory/
 
 ```text
 项目记忆：按主题分节，写的是这个项目做过什么。
-接手、迁移或回答项目历史时，先调用 memory_read（不传参数）获取 project.md；要了解某一天发生了什么，调用 memory_read 并传入 .md 文件名，例如 YYYY-MM-DD.md。
+接手、迁移或回答项目历史时，先调用 memory_read（不传参数）获取 project.md；要了解某一天发生了什么，调用 memory_read 并传入 .md 文件名，例如 YYYY-MM-DD.md；要连续看最近几天，传入 recentDays（1–7），不要同时传 path。
 ```
 
 用户写过画像之后（`user.md` 存在且非空白），还会多给一行：
@@ -152,10 +152,10 @@ $DSH_HOME/memory/
 模型也可以调用：
 
 - 上下文提示和 `memory_read` 的参数说明只提供工具用法和文件名，不暴露绝对路径；插件在服务端定位记忆和画像文件。
-- `memory_read`：无参数 → `project.md`；没有时回退最新日文件；传 `2026-12-13.md` 读某天。有界（默认 60000 字符），不能读机器状态、不能越出 `memory/`。
+- `memory_read`：无参数 → `project.md`；没有时回退最新日文件；传 `2026-12-13.md` 读某天。传 `recentDays: 1–7` → 最近 N 个**有记录的日文件**（不是自然日窗口），按日期从新到旧读取，共用 `maxReadChars` 总预算。每份日文件的截断单独标记，预算用尽的候选日期列入 `omittedDays`；只读日文件，不混入 `project.md`，不做模型摘要。`path` 与 `recentDays` 互斥，同时传入时返回固定说明，不静默选一个。有界（默认 60000 字符，不能读机器状态、不能越出 `memory/`）。
 - `memory_status`：归档是否存在、`as_of`、日文件、pending 计数、上次 merge/fold 状态、模型与 egress 状态、全局记忆库计数。返回受控枚举、有效时间与有界计数，不返回根目录、归档位置、session id、原始异常、备注或调度器内部计数。
 - `profile_read`：无参数，返回用户画像全文（受 `maxReadChars` 约束）。画像不在项目归档内，所以它不走 `memory_read` 的路径校验；没写画像时返回 `found: false` 与固定说明，而不是模板或猜测。返回 DTO 不含任何文件路径。
-- **输出与参数边界**：三个工具的返回值由 `src/public-output.js` 逐字段构造全新 JSON 对象/数组，不展开原始对象；原始 `readMemory` / `memoryStatus` / `readProfileDocument` 与存储格式保持不变，Host 设置接口仍可按需读取内部信息。`memory_read` 只保留通过校验的逻辑文件名与日期列表，`note` 由固定词表及已校验文件名重建。工具 schema 对所有对象强制 `additionalProperties: false`、嵌套对象和数组元素也逐项必填；渲染器只使用同一套白名单 DTO，不直接拼接原始 note、error、label 或路径。安装版 `defineTool` 的参数校验失败会被替换为固定的 `INVALID_ARGS` 错误（`invalid arguments: arguments do not match the tool parameter schema`），不回显原始输入或 violation；业务回调正常执行一次，其返回值、取消与异常身份原样传播。
+- **输出与参数边界**：三个工具的返回值由 `src/public-output.js` 逐字段构造全新 JSON 对象/数组，不展开原始对象；原始 `readMemory` / `memoryStatus` / `readProfileDocument` 与存储格式保持不变，Host 设置接口仍可按需读取内部信息。`memory_read` 只保留通过校验的逻辑文件名与日期列表，`note` 由固定词表及已校验文件名重建；新增的 `recentDays` / `documents` / `omittedDays` 对旧模式填 `0` / `[]` / `[]`。`documents` 只接受 `YYYY-MM-DD.md` 形式的真实日期文件，逐字段重建且最多 7 份。工具 schema 对所有对象强制 `additionalProperties: false`、嵌套对象和数组元素也逐项必填；渲染器只使用同一套白名单 DTO，不直接拼接原始 note、error、label 或路径。安装版 `defineTool` 的参数校验失败会被替换为固定的 `INVALID_ARGS` 错误（`invalid arguments: arguments do not match the tool parameter schema`），不回显原始输入或 violation；业务回调正常执行一次，其返回值、取消与异常身份原样传播。
 
 ## 设置页
 
@@ -241,7 +241,7 @@ egressAcknowledged: true
 | `maxProjectChars` | `6000` | `project.md` body 上限 |
 | `maxPromptChars` | `24000` | 单次模型输入上限 |
 | `maxDayChars` | `262144` | 日文件上限 |
-| `maxReadChars` | `60000` | `memory_read` 单次返回上限 |
+| `maxReadChars` | `60000` | `memory_read` / `profile_read` 单次返回上限；`memory_read` 的 `recentDays` 模式是返回各日文件的正文合计预算（截断提示与标题不计） |
 
 完整默认值见 `src/config.js`。
 
@@ -260,7 +260,7 @@ egressAcknowledged: true
 node --test "test/*.test.mjs"
 ```
 
-195 个用例覆盖：模型工具输出白名单 DTO、严格嵌套 schema、渲染器回显边界、安装版参数校验错误与回调异常保留、用户指令（500 字符截断与告警、开关/空白的静默条件、中英标题、section 在 order 7999 注册、`userDirective`/`saveUserDirective` 两个 handler、超限拒绝、非 profile 加载时只读、标签页滑块与计数渲染）、用户画像暴露（指针只在画像非空时出现、中英文案、开关、`profile_read` 有界/缺失/渲染、prompt section 注册），以及文件格式/小节查找与替换/围栏/结构校验（缺 `##`、多余 `##`、层级过深、小节内 `#`、frontmatter）、快照文件名的任意标题兜底、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/reminder 框架与转义/每会话每摘要只注入一次/拒绝与中止的 step 不动/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
+201 个用例覆盖：模型工具输出白名单 DTO、严格嵌套 schema、渲染器回显边界、安装版参数校验错误与回调异常保留、`memory_read({ recentDays })`（最近 N 个真实日文件/从新到旧/不混入 `project.md`/与 `path` 互斥/1–7 整数范围/预算截断与 `omittedDays`/旧模式兼容/恶意文档二次净化）、用户指令（500 字符截断与告警、开关/空白的静默条件、中英标题、section 在 order 7999 注册、`userDirective`/`saveUserDirective` 两个 handler、超限拒绝、非 profile 加载时只读、标签页滑块与计数渲染）、用户画像暴露（指针只在画像非空时出现、中英文案、开关、`profile_read` 有界/缺失/渲染、prompt section 注册），以及文件格式/小节查找与替换/围栏/结构校验（缺 `##`、多余 `##`、层级过深、小节内 `#`、frontmatter）、快照文件名的任意标题兜底、原子写/快照/日文件上限、项目锁与重入、pending 幂等/清账/断尾/emergency 恢复、turn 捕获与分片、TurnEndReason、显式记忆去重、模型两路/超时/取消/截断、合并成功/失败/重问/冲突/并发新轮次/输入超限、折叠/冷启动/哈希重折/人工冲突/预算/多日顺序、调度 idle/maxTurns/补合/无模型降级、全局记忆（路径解析/建表与重开/字数上限与截断/摘要与汇总/失败不覆盖/本地摘录升级/最近 N 个项目/来源指纹/注入文案/启动时收养已有项目/prompt section 注册条件/reminder 框架与转义/每会话每摘要只注入一次/拒绝与中止的 step 不动/只读状态不建库）、设置页 Host API（文件/画像/provider/models/自定义模型发现/保存配置/全局设置与重建）、全局记忆标签页的 headless 渲染（开关、字数、保存、重建、保存后在插件重启窗口内不误报“无法连接”、重启中打开标签页）、路由鉴权与 Client 注册。另用两个独立进程验证同日并发段写入不丢段；并用本地 HTTP endpoint 跑通 `turn/end → merge → fold` 全链路。
 
 ## 已知限制
 

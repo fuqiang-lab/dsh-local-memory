@@ -29,11 +29,17 @@ test('public read is an allowlisted JSON DTO, even when raw metadata is hostile'
     note: 'project.md does not exist yet; showing the newest daily file',
   }
   const dto = publicRead(raw)
-  assert.deepEqual(Object.keys(dto).sort(), ['days', 'found', 'note', 'path', 'text', 'totalChars', 'truncated'])
+  assert.deepEqual(Object.keys(dto).sort(), [
+    'days', 'documents', 'found', 'note', 'omittedDays', 'path', 'recentDays',
+    'text', 'totalChars', 'truncated',
+  ])
   assert.equal(dto.found, true)
   assert.equal(dto.path, '2026-12-13.md')
   assert.equal(dto.text, raw.text)
   assert.deepEqual(dto.days, ['2026-12-13', '2026-12-12'])
+  assert.equal(dto.recentDays, 0)
+  assert.deepEqual(dto.documents, [])
+  assert.deepEqual(dto.omittedDays, [])
   plainJson(dto)
   const text = JSON.stringify(dto)
   assert.equal(text.includes(ROOT), false)
@@ -52,6 +58,62 @@ test('public read is an allowlisted JSON DTO, even when raw metadata is hostile'
   assert.deepEqual(project.days, ['2026-12-13'])
   assert.equal(project.note, 'daily files: 2026-12-13')
   assert.equal(JSON.stringify(project).includes(SECRET), false)
+})
+
+test('public read projects recent documents through an allowlist and caps their count', () => {
+  const documents = [
+    { path: '2026-12-13.md', text: 'day 13', truncated: false, totalChars: 6, file: ROOT, note: SECRET },
+    { path: '../secret.md', text: 'escape', truncated: false, totalChars: 6 },
+    '2026-12-12.md',
+    { path: 'project.md', text: SECRET, truncated: false, totalChars: 9 },
+    { path: '2026-12-12.md', text: 'day 12', truncated: true, totalChars: 90, extra: ROOT },
+    { path: '2026-12-12.md', text: 'duplicate', truncated: false, totalChars: 9 },
+    ...Array.from({ length: 8 }, (_, index) => ({
+      path: `2026-12-${String(11 - index).padStart(2, '0')}.md`,
+      text: `day ${11 - index}`,
+      truncated: false,
+      totalChars: 5,
+    })),
+  ]
+  const raw = {
+    found: true,
+    path: `${ROOT}\\secret.md`,
+    text: '',
+    truncated: false,
+    totalChars: 0,
+    recentDays: 3,
+    days: ['2026-12-13', '2026-12-12', '../escape'],
+    documents,
+    omittedDays: ['2026-12-12', '../escape', `${ROOT}\\x.md`, '2026-12-12', '2026-12-11'],
+    root: ROOT,
+    session_id: SESSION,
+    note: `raw reader note ${ROOT} ${SECRET}`,
+  }
+  const dto = publicRead(raw)
+  assert.equal(dto.found, true)
+  assert.equal(dto.recentDays, 3)
+  assert.equal(dto.path, '')
+  assert.equal(dto.note, '')
+  assert.deepEqual(dto.days, ['2026-12-13', '2026-12-12'])
+  assert.deepEqual(dto.omittedDays, ['2026-12-12', '2026-12-11'])
+  assert.equal(dto.documents.length, 7)
+  assert.deepEqual(dto.documents[0], {
+    path: '2026-12-13.md', text: 'day 13', truncated: false, totalChars: 6,
+  })
+  assert.deepEqual(dto.documents[1], {
+    path: '2026-12-12.md', text: 'day 12', truncated: true, totalChars: 90,
+  })
+  assert.deepEqual(dto.documents.map(document => document.path), [
+    '2026-12-13.md', '2026-12-12.md', '2026-12-11.md', '2026-12-10.md',
+    '2026-12-09.md', '2026-12-08.md', '2026-12-07.md',
+  ])
+  plainJson(dto)
+  assert.deepEqual(publicRead(dto), dto, 'the public DTO is stable when projected again')
+  const serialized = JSON.stringify(dto)
+  for (const marker of [ROOT, SECRET, SESSION, 'duplicate', 'day 6', 'day 5']) {
+    assert.equal(serialized.includes(marker), false, `${marker} leaked from recent read output`)
+  }
+  assert.equal(publicRead({ ...raw, recentDays: 99 }).recentDays, 0)
 })
 
 test('reader notes and read failures are reconstructed from fixed vocabulary', () => {

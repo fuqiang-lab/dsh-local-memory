@@ -13,6 +13,7 @@ import path from 'node:path'
 import { archiveOverview, readDaily, readProject } from './archive.js'
 import { archivePaths, listDailyDays } from './paths.js'
 import { pendingSummary, readPending } from './pending.js'
+import { isDay } from './time.js'
 import { readState } from './state.js'
 
 function truncateText(text, maxChars) {
@@ -40,15 +41,90 @@ function normalizeRelative(relPath) {
   return { relative: parts.join('/') }
 }
 
+/** Hard ceiling on `memory_read({ recentDays })`; every file is still bounded by maxChars. */
+export const RECENT_DAYS_MAX = 7
+
 /**
- * Read one archive document, or the project overview when no path is given.
+ * Read one archive document, the project overview, or the latest few daily files.
  *
- * @returns {{found: boolean, path: string, text: string, truncated: boolean, totalChars: number, days: string[], note?: string}}
+ * `recentDays` selects the latest N daily files that exist (newest first) and
+ * fills the same total character budget from newest to oldest. It never mixes
+ * project.md into that result: the rolling digest and raw daily logs are
+ * different layers. A path and recentDays are mutually exclusive so a typo
+ * cannot silently pick one mode.
+ *
+ * @returns {{found: boolean, path: string, text: string, truncated: boolean, totalChars: number, days: string[], recentDays: number, documents: {path: string, text: string, truncated: boolean, totalChars: number}[], omittedDays: string[], note?: string}}
  */
-export function readMemory({ projectRoot, relPath, maxChars = 60_000 }) {
+export function readMemory({ projectRoot, relPath, recentDays, maxChars = 60_000 }) {
   const paths = archivePaths(projectRoot)
-  const days = listDailyDays(paths)
-  const base = { found: false, path: '', text: '', truncated: false, totalChars: 0, days }
+  // A filename that looks like a date is not enough: only a real calendar day
+  // may become a readable document name or consume this read's budget.
+  const days = listDailyDays(paths).filter(isDay)
+  const base = {
+    found: false,
+    path: '',
+    text: '',
+    truncated: false,
+    totalChars: 0,
+    days,
+    recentDays: 0,
+    documents: [],
+    omittedDays: [],
+  }
+
+  const hasPath = relPath !== undefined && relPath !== null
+  const hasRecent = recentDays !== undefined && recentDays !== null
+
+  if (hasPath && hasRecent) {
+    return { ...base, note: 'pass either path or recentDays, not both' }
+  }
+
+  if (hasRecent) {
+    if (!Number.isInteger(recentDays) || recentDays < 1 || recentDays > RECENT_DAYS_MAX) {
+      return { ...base, note: `recentDays must be an integer from 1 to ${RECENT_DAYS_MAX}` }
+    }
+    const candidates = days.slice(0, recentDays)
+    if (candidates.length === 0) {
+      return { ...base, recentDays, note: 'no daily files are available yet' }
+    }
+    const numericBudget = Number(maxChars)
+    let remaining = Number.isFinite(numericBudget) ? Math.max(0, Math.floor(numericBudget)) : 0
+    const documents = []
+    const omittedDays = []
+    for (const day of candidates) {
+      if (remaining <= 0) {
+        omittedDays.push(day)
+        continue
+      }
+      const daily = readDaily(paths, day)
+      if (!daily.exists) continue
+      const bounded = truncateText(daily.text, remaining)
+      documents.push({
+        path: `${day}.md`,
+        text: bounded.text,
+        truncated: bounded.truncated,
+        totalChars: bounded.totalChars,
+      })
+      remaining -= Math.min(remaining, bounded.totalChars)
+    }
+    if (documents.length === 0) {
+      return {
+        ...base,
+        recentDays,
+        omittedDays,
+        note: omittedDays.length > 0
+          ? 'the read limit is too small to return any daily file'
+          : 'no daily files are available yet',
+      }
+    }
+    return {
+      ...base,
+      found: true,
+      recentDays,
+      documents,
+      omittedDays,
+    }
+  }
 
   if (relPath !== undefined && relPath !== null && String(relPath).trim() !== '') {
     const normalized = normalizeRelative(relPath)
@@ -83,12 +159,12 @@ export function readMemory({ projectRoot, relPath, maxChars = 60_000 }) {
     const content = fs.readFileSync(real, 'utf8')
     const bounded = truncateText(content, maxChars)
     return {
+      ...base,
       found: true,
       path: normalized.relative,
       text: bounded.text,
       truncated: bounded.truncated,
       totalChars: bounded.totalChars,
-      days,
     }
   }
 
@@ -97,12 +173,12 @@ export function readMemory({ projectRoot, relPath, maxChars = 60_000 }) {
     const daily = readDaily(paths, day)
     const bounded = truncateText(daily.text, maxChars)
     return {
+      ...base,
       found: true,
       path: `${day}.md`,
       text: bounded.text,
       truncated: bounded.truncated,
       totalChars: bounded.totalChars,
-      days,
       note: 'project.md does not exist yet; showing the newest daily file',
     }
   }
@@ -111,12 +187,12 @@ export function readMemory({ projectRoot, relPath, maxChars = 60_000 }) {
     const project = readProject(paths)
     const bounded = truncateText(project.text, maxChars)
     return {
+      ...base,
       found: true,
       path: 'project.md',
       text: bounded.text,
       truncated: bounded.truncated,
       totalChars: bounded.totalChars,
-      days,
       note: days.length > 0 ? `daily files: ${days.join(', ')}` : 'no daily files yet',
     }
   }

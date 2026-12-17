@@ -396,12 +396,12 @@ export function createRuntime({
     if (config.language === 'en') {
       return [
         'Project memory: one section per area of the project, summarizing what was done.',
-        'When taking over, migrating, or answering project history, call memory_read first with no arguments to get project.md. To read what happened on a particular day, call memory_read with a .md file name such as YYYY-MM-DD.md.',
+        'When taking over, migrating, or answering project history, call memory_read first with no arguments to get project.md. To read what happened on a particular day, call memory_read with a .md file name such as YYYY-MM-DD.md. To read the latest few daily files, pass recentDays (1-7) instead of path.',
       ].join('\n')
     }
     return [
       '项目记忆：按主题分节，写的是这个项目做过什么。',
-      '接手、迁移或回答项目历史时，先调用 memory_read（不传参数）获取 project.md；要了解某一天发生了什么，调用 memory_read 并传入 .md 文件名，例如 YYYY-MM-DD.md。',
+      '接手、迁移或回答项目历史时，先调用 memory_read（不传参数）获取 project.md；要了解某一天发生了什么，调用 memory_read 并传入 .md 文件名，例如 YYYY-MM-DD.md；要连续看最近几天，传入 recentDays（1–7），不要同时传 path。',
     ].join('\n')
   }
 
@@ -521,6 +521,7 @@ export function createRuntime({
       return publicRead(readMemory({
         projectRoot: rootForSession(session),
         relPath: args.path,
+        recentDays: args.recentDays,
         maxChars: config.maxReadChars,
       }))
     } catch (error) {
@@ -532,6 +533,7 @@ export function createRuntime({
         truncated: false,
         totalChars: 0,
         days: [],
+        recentDays: args.recentDays,
         note: publicReadFailure('the project memory could not be read'),
       })
     }

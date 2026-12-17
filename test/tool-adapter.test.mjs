@@ -16,7 +16,9 @@ class ValidatorArgsError extends Error {
 }
 
 function validationLikeDefineTool(options) {
-  const hasPath = Object.hasOwn(options.parameters ?? {}, 'path')
+  const parameters = options.parameters ?? {}
+  const hasPath = Object.hasOwn(parameters, 'path')
+  const hasRecentDays = Object.hasOwn(parameters, 'recentDays')
   return {
     name: options.name,
     description: options.description,
@@ -31,6 +33,9 @@ function validationLikeDefineTool(options) {
         violations.push(`"<root>" must be an object, got ${String(args)}`)
       } else if (hasPath && args.path !== undefined && typeof args.path !== 'string') {
         violations.push(`"path" must be a string, got ${JSON.stringify(args.path)}`)
+      } else if (hasRecentDays && args.recentDays !== undefined
+        && (!Number.isInteger(args.recentDays) || !parameters.recentDays.enum.includes(args.recentDays))) {
+        violations.push(`"recentDays" must be one of ${parameters.recentDays.enum.join(', ')}`)
       }
       if (violations.length > 0) throw new ValidatorArgsError(violations)
       return options.execute(args, exec)
@@ -55,7 +60,16 @@ test('invalid arguments are rejected before the callback with one fixed, bounded
     calls += 1
     return {}
   }).memory_read
-  for (const args of [null, 7, [], { path: 123456789 }]) {
+  for (const args of [
+    null,
+    7,
+    [],
+    { path: 123456789 },
+    { recentDays: 0 },
+    { recentDays: 8 },
+    { recentDays: 1.5 },
+    { recentDays: '3' },
+  ]) {
     await assert.rejects(tool.execute(args), error => {
       assert.equal(error.name, 'ToolArgsError')
       assert.equal(error.code, 'INVALID_ARGS')
@@ -87,6 +101,11 @@ test('valid arguments reach the callback once and its return value is preserved'
   assert.equal(tool.timeoutMs, 30_000)
   assert.equal(tool.isConcurrencySafe(args), true)
   assert.equal(tool.presentCall(args).title, 'Read project memory')
+
+  const recent = await tool.execute({ recentDays: 3 }, exec)
+  assert.equal(calls, 2)
+  assert.deepEqual(received.args, { recentDays: 3 })
+  assert.equal(recent.found, false)
 })
 
 test('callback exceptions keep their identity and text, including a forged ToolArgsError', async () => {

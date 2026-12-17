@@ -9,6 +9,7 @@
  */
 
 import { isDay } from './time.js'
+import { RECENT_DAYS_MAX } from './reader.js'
 
 const MAX_INTEGER = 1_000_000_000
 const MAX_DAILY = 512
@@ -104,6 +105,9 @@ export function publicRead(value) {
     const found = raw.found === true
     const path = logicalArchivePath(raw.path)
     const days = logicalDays(raw.days)
+    const recentDays = recentDayCount(raw.recentDays)
+    const documents = publicRecentDocuments(raw.documents)
+    const omittedDays = logicalDays(raw.omittedDays).slice(0, RECENT_DAYS_MAX)
     return {
       found,
       path,
@@ -111,6 +115,9 @@ export function publicRead(value) {
       truncated: truncated(raw.truncated),
       totalChars: count(raw.totalChars),
       days,
+      recentDays,
+      documents,
+      omittedDays,
       note: readNote(raw.note, { found, path, days }),
     }
   } catch {
@@ -126,8 +133,37 @@ function emptyRead() {
     truncated: false,
     totalChars: 0,
     days: [],
+    recentDays: 0,
+    documents: [],
+    omittedDays: [],
     note: 'the project memory could not be read',
   }
+}
+
+function recentDayCount(value) {
+  return Number.isInteger(value) && value >= 1 && value <= RECENT_DAYS_MAX ? value : 0
+}
+
+function publicRecentDocuments(value) {
+  if (!Array.isArray(value)) return []
+  const seen = new Set()
+  const documents = []
+  for (let index = 0; index < value.length && documents.length < RECENT_DAYS_MAX; index += 1) {
+    const raw = record(value[index])
+    if (raw === undefined) continue
+    const name = raw.path
+    if (typeof name !== 'string' || !name.endsWith('.md')) continue
+    const dated = day(name.slice(0, -3))
+    if (dated === null || name !== `${dated}.md` || seen.has(name)) continue
+    seen.add(name)
+    documents.push({
+      path: name,
+      text: typeof raw.text === 'string' ? raw.text : '',
+      truncated: truncated(raw.truncated),
+      totalChars: count(raw.totalChars),
+    })
+  }
+  return documents
 }
 
 function readNote(value, { found, path, days }) {
@@ -154,6 +190,10 @@ function readNote(value, { found, path, days }) {
       'path must name a .md file',
       'path escapes .agents/memory',
       'path escapes .agents/memory through a symlink',
+      'pass either path or recentDays, not both',
+      `recentDays must be an integer from 1 to ${RECENT_DAYS_MAX}`,
+      'no daily files are available yet',
+      'the read limit is too small to return any daily file',
     ]
     if (fixed.includes(value)) return value
     if (FAILURE_NOTES.has(value)) return value

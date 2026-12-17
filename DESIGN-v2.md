@@ -680,7 +680,11 @@ for day in days:
 - 指针没有“是否已注入”的记录，也不按 `source` 去重：section 每次组装都求值，`resume`/`compact` 后自然还在。本插件唯一的注入去重属于全局摘要的 `agent/pre-step` 中间件（§8.3、§18.4）。
 - 用户画像用**第二个 section**（`memory-local:profile`，order 8001，`interpolate: false`）：一行绝对路径 + 一句“需要按用户偏好/背景回答、或准备问用户可能已写下的事时调用 `profile_read`，不要猜”。只在 `user.md` 存在**且非空白**时输出；缺失或空白时 text 为空字符串，section 仍注册但不占 token。用独立的 `profilePointer` 开关，不复用 `readPointer`：它描述的是人，不是项目。
 - 用户自定义指令用**第三个 section**（`memory-local:directive`，order 7999，`interpolate: false`）：一个标题（随 `language` 中英切换）+ 用户原文逐字透传，不换行、不包壳、不重写。只有 `userDirectiveEnabled: true` **且**正文非空白时才输出，否则返回空字符串而 section 照旧注册。排在 8000/8001 之前，因为它是用户对整场对话的要求，优先级高于插件自己的引用指针；7999 仍远在 DSH 策略带（500–800）与工具文档（1000–5000）之后。`interpolate: false` 保证原文里的 `$VAR` 之类保持字面量；上限 500 字符（`config.js` 归一化时截断并 warn，设置页 textarea 与 Host handler 双重校验）。
-- 可选工具：`memory_read(path)` 限 `.agents/memory/**/*.md`；`memory_status` 返回 pending/as_of；不是必需。
+- 可选工具：`memory_read(path)` 限 `.agents/memory/**/*.md`；`memory_status` 返回 pending/as_of；不是必需。无参数读 `project.md`（缺摘要时回退最新日文件），传 `path` 读一份文档，传 `recentDays` 切换为多日读取而不是新增一个工具。
+- `recentDays` 是可选整数 **1–7**（参数 schema 用整数枚举，越界值在业务回调前被安装版校验器拒绝），与 `path` 互斥；两者同时出现时返回固定说明 `pass either path or recentDays, not both`，不静默选一个、不回退。它选择**最近 N 个有记录的日文件**（`listDailyDays` 中日期通过 `isDay` 的前 N 份，newest first），不是最近 N 个自然日，因此不会因周末或空白天产生空窗口。
+- `recentDays` 的结果是确定性的原始日记录：不混入 `project.md`（滚动摘要可能重叠或滞后）、不调用模型另做摘要、也不给出“最近几天”的新口径。没有符合日期的日文件时 `found: false`，说明 `no daily files are available yet`，不会偷偷回退到 `project.md`。
+- 多日读取共用 `maxReadChars` 一个总预算，按日期从新到旧装入：先读最新一天，能整份放下就扣其字数；剩多少给下一天就只返回多少并标 `truncated`，此后预算为 0 的候选日期进入 `omittedDays`。绝不先拼接全部日文件再截断（那会让最新一天吞光预算而让遗漏不可见）。渲染器逐份标日期、原文字数及截断状态，并在末尾列出因预算被省略的日期。
+- `memory_read` 的返回 DTO 对旧模式保持原字段不变，只增补 `recentDays: 0`、`documents: []`、`omittedDays: []`；多日模式 `found` 表示至少返回一份，`documents` 各项严格只有 `{path, text, truncated, totalChars}`，其中 `path` 必须是真实日期的逻辑日文件名。白名单投影最多接受 7 份文档、只认合法的 `YYYY-MM-DD.md`，`omittedDays` 复用日期白名单；渲染器仍先套同一 DTO 再输出，不拼接原始 note/path。
 - `profile_read`（无参数）：返回 `user.md` 全文，非空才算 `found`，超 `maxReadChars` 截断并标记。画像不在 `.agents/memory` 下，所以不复用 `memory_read` 的路径校验；它的发现完全靠 8001 的指针，工具描述负责“什么时候该调”。
 
 ### 12.2 README
@@ -801,7 +805,7 @@ for day in days:
 | `pendingLockMs` | `200` | journal 等 `.pending.lock` 的时间（§9.1）。 |
 | `projectLockMs` | `30000` | 等归档 `.lock` 的时间。 |
 | `lockStaleMs` | `600000` | 锁超过这么久视为 stale。 |
-| `maxReadChars` | `60000` | `memory_read` / `profile_read` 单次返回上限，超了截断并标 `truncated`。 |
+| `maxReadChars` | `60000` | `memory_read` / `profile_read` 单次返回上限，超了截断并标 `truncated`；`memory_read({ recentDays })` 把这一个额度按日期从新到旧分给多份日文件，逐份标截断、其余列入 `omittedDays`。 |
 
 - 以上就是 `src/config.js` 里 `DEFAULTS` 的全部键，一个不多。`resolveConfig` 另外把 `schema: 1` 和 `generator` 盖到 config 上（只读，不是配置项）。
 - 取值处理：布尔键只有 `=== true` 才算开、`=== false` 才算关；整数键由 `positiveInteger` 兜底（非正数回落默认）；带范围的键由 `clampedInteger` 夹住；`mergeEnabled` / `language` / `gitMode` 枚举不合法时 warning 后回落默认。设置页的数值输入不走夹断：`limitValue` 对越界值直接抛错让页面显示。
@@ -1254,4 +1258,3 @@ project.md body   ──模型──►  projects.summary   ≤ globalSummaryCha
 - DSH 已安装文档：`docs/subsystems/core.md`（`agent/turn-stopping`、`agent/created`）、`docs/subsystems/session.md`（`turn/end`、`session/event`）、`docs/subsystems/compaction.md`、`docs/agent-lifecycle.md`。
 - dsh-doc skill：`references/configuration.md`（`ctx.credentials`、`configEditor`）。
 - 对照实现：`../dsh-memory-local`（`DESIGN.md` §14、`plugin/`、`src/memory/archive/`）。它是证据，不是本稿的目标；本稿有意修正它的日期、project.md 折入、超时取消与 pending 清账问题。
-
