@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">dsh-local-memory — the day file your coding agent can read back</title>
+  <desc id="hero-desc">A day file named 2026-12-17.md: a Markdown header saying it is a daily archive, then two task sections written as what happened, each with its product and its verification result, and a note that project.md was folded from the finished days.</desc>
+
+  <defs>
+    <linearGradient id="hero-field" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16213a"/>
+      <stop offset="1" stop-color="#0e1626"/>
+    </linearGradient>
+    <linearGradient id="hero-paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf9"/>
+      <stop offset="1" stop-color="#f0eade"/>
+    </linearGradient>
+  </defs>
+
+  <!-- the field the file sits on: the icon's navy, taken deeper downward -->
+  <rect x="0" y="0" width="1200" height="380" fill="url(#hero-field)"/>
+
+  <!-- one rule, the only full-width line in the image -->
+  <line x1="64" y1="332" x2="1136" y2="332" stroke="#26344f" stroke-width="1"/>
+
+  <g id="hero-title">
+    <text x="64" y="96" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="56" font-weight="700" fill="#eef3fb" letter-spacing="-1.2">dsh-local-memory</text>
+    <text x="64" y="140" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="25" fill="#c3d0e6">One Markdown file per day of work,</text>
+    <text x="64" y="174" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="25" fill="#c3d0e6">one section per task, kept local.</text>
+    <text x="64" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#9db0cd">.agents/memory/2026-12-17.md</text>
+    <text x="64" y="270" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#7f92b2">zero dependencies · no daemon</text>
+  </g>
+
+  <!-- the file itself: the project's own material -->
+  <g id="hero-day-file" transform="translate(660 44)">
+    <rect x="0" y="0" width="476" height="272" rx="12" fill="url(#hero-paper)" stroke="#c9d3e3" stroke-width="1"/>
+    <!-- the envelope the plugin writes at the top of every day file -->
+    <text x="28" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#8a7a55">---</text>
+    <text x="28" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#8a7a55">title: 2026-12-17</text>
+    <text x="28" y="80" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#8a7a55">type: daily-archive</text>
+    <text x="28" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#8a7a55">generator: dsh-local-memory</text>
+    <line x1="28" y1="118" x2="448" y2="118" stroke="#e2d9c8" stroke-width="1"/>
+
+    <text x="28" y="150" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" fill="#22304a">## 修掉时区导致的跨天重复</text>
+    <text x="28" y="178" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" fill="#3a4a68">**产物：** src/day.js</text>
+    <text x="28" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" fill="#3a4a68">**验证结果：** 201 通过</text>
+
+    <line x1="28" y1="222" x2="448" y2="222" stroke="#e2d9c8" stroke-width="1" stroke-dasharray="3 5"/>
+
+    <text x="28" y="252" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" fill="#22304a">## 读取最近几天记忆</text>
+  </g>
+
+  <!-- the icon's gold check -->
+  <g id="hero-check" transform="translate(1108 300)">
+    <circle cx="0" cy="0" r="24" fill="#f0b429"/>
+    <path d="M-10 0l7 7 13-16" fill="none" stroke="#2a2008" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
