@@ -205,4 +205,4 @@ node --test "test/*.test.mjs"
 
 ## 许可与更多
 
-MIT。细节见 [DESIGN-v2.md](./DESIGN-v2.md) 和 [docs/DETAIL.md](./docs/DETAIL.md)；npm 上也有 `@fqiang/dsh-local-memory`（0.7.0），但主路径仍是从本目录安装。
+MIT。细节见 [DESIGN-v2.md](./DESIGN-v2.md) 和 [docs/DETAIL.md](./docs/DETAIL.md)；npm 上也有 `@fqiang/dsh-local-memory`（0.7.1），但主路径仍是从本目录安装。
