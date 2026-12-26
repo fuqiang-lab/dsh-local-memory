@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
         provider: 'Provider',
         providerHint: '来自当前 DSH 组合已注册的 provider。',
         model: '模型',
-        modelHint: '从列表选择，或直接填写 provider 支持的模型 id。',
+        modelHint: '点“刷新模型列表”读取可用模型后可从建议中选择，也可直接填写模型 id。',
         refreshModels: '刷新模型列表',
         loadingModels: '正在读取模型…',
         noModels: '这个 provider 没有返回模型；可以直接填写模型 id。',
@@ -112,7 +112,7 @@ window.__ModuleLoader__.load({
         clear: '清除模型',
         refreshCustom: '刷新模型列表',
         customModels: '接口返回的模型',
-        noCustomModels: '还没有刷新模型列表。',
+        noCustomModels: '还没有刷新模型列表；点“刷新模型列表”读取接口返回的模型。',
         writable: '配置文件不可写',
         writableHint: '这个插件不是从 profile 配置加载的，设置页无法保存模型配置。',
       },
@@ -226,7 +226,7 @@ window.__ModuleLoader__.load({
         provider: 'Provider',
         providerHint: 'Registered in the current DSH composition.',
         model: 'Model',
-        modelHint: 'Pick from the list or type a model id the provider supports.',
+        modelHint: 'Click "Refresh models" to load suggestions, or type the model id directly.',
         refreshModels: 'Refresh models',
         loadingModels: 'Loading models…',
         noModels: 'This provider returned no models; type the model id instead.',
@@ -250,7 +250,7 @@ window.__ModuleLoader__.load({
         clear: 'Clear model',
         refreshCustom: 'Refresh models',
         customModels: 'Models returned by the endpoint',
-        noCustomModels: 'No model list has been fetched yet.',
+        noCustomModels: 'No model list has been fetched yet; click "Refresh models" to load the endpoint\'s models.',
         writable: 'Config not writable',
         writableHint: 'This plugin was not loaded from the profile, so model settings cannot be saved here.',
       },
@@ -1075,6 +1075,10 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // One input edits the model id; the last refresh only feeds its
+      // suggestions. A separate <select> could not show a saved id that is not
+      // in the freshly fetched list, and showed its placeholder ("—") on every
+      // mount because the fetched list lives only in this component's state.
       const modelOptions = form.route === 'provider' ? models.rows : customModels.rows
 
       return jsxs('div', {
@@ -1135,23 +1139,16 @@ window.__ModuleLoader__.load({
               jsxs('div', {
                 className: 'dlm-field',
                 children: [
-                  jsx('label', { className: 'dlm-label', children: t.model.model }),
-                  jsx('div', {
+                  jsx('label', { className: 'dlm-label', htmlFor: 'dlm-model-id', children: t.model.model }),
+                  jsxs('div', {
                     className: 'dlm-row',
                     children: [
-                      jsx('select', {
-                        className: 'dlm-select',
-                        value: form.model,
-                        disabled: busy || models.status === 'loading',
-                        onChange: event => update({ model: event.currentTarget.value }),
-                        children: [
-                          jsx('option', { value: '', children: '—' }),
-                          ...models.rows.map(row => jsx('option', { value: row.id, children: row.name !== row.id ? `${row.name} (${row.id})` : row.id }, row.id)),
-                        ],
-                      }),
                       jsx('input', {
+                        id: 'dlm-model-id',
                         className: 'dlm-input',
                         type: 'text',
+                        autoComplete: 'off',
+                        list: 'dlm-model-suggestions',
                         value: form.model,
                         disabled: busy,
                         placeholder: t.model.modelHint,
@@ -1163,6 +1160,13 @@ window.__ModuleLoader__.load({
                         disabled: busy || form.provider === '',
                         onClick: () => loadModels(form.provider),
                         children: t.model.refreshModels,
+                      }),
+                      jsx('datalist', {
+                        id: 'dlm-model-suggestions',
+                        children: modelOptions.map(row => jsx('option', {
+                          value: row.id,
+                          children: row.name !== row.id ? `${row.name} (${row.id})` : row.id,
+                        }, row.id)),
                       }),
                     ],
                   }),
@@ -1226,23 +1230,16 @@ window.__ModuleLoader__.load({
               jsxs('div', {
                 className: 'dlm-field',
                 children: [
-                  jsx('label', { className: 'dlm-label', children: t.model.model }),
-                  jsx('div', {
+                  jsx('label', { className: 'dlm-label', htmlFor: 'dlm-model-id', children: t.model.model }),
+                  jsxs('div', {
                     className: 'dlm-row',
                     children: [
-                      jsx('select', {
-                        className: 'dlm-select',
-                        value: form.model,
-                        disabled: busy,
-                        onChange: event => update({ model: event.currentTarget.value }),
-                        children: [
-                          jsx('option', { value: '', children: '—' }),
-                          ...customModels.rows.map(row => jsx('option', { value: row.id, children: row.name !== row.id ? `${row.name} (${row.id})` : row.id }, row.id)),
-                        ],
-                      }),
                       jsx('input', {
+                        id: 'dlm-model-id',
                         className: 'dlm-input',
                         type: 'text',
+                        autoComplete: 'off',
+                        list: 'dlm-model-suggestions',
                         value: form.model,
                         disabled: busy,
                         placeholder: t.model.modelHint,
@@ -1254,6 +1251,13 @@ window.__ModuleLoader__.load({
                         disabled: busy,
                         onClick: refreshCustom,
                         children: t.model.refreshCustom,
+                      }),
+                      jsx('datalist', {
+                        id: 'dlm-model-suggestions',
+                        children: modelOptions.map(row => jsx('option', {
+                          value: row.id,
+                          children: row.name !== row.id ? `${row.name} (${row.id})` : row.id,
+                        }, row.id)),
                       }),
                     ],
                   }),
