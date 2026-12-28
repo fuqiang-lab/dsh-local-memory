@@ -52,7 +52,20 @@ function projectList({ ctx, config }) {
   }
   try {
     const registry = ctx?.get?.('workspaceRegistry')
-    for (const workspace of registry?.list?.() ?? []) add(workspace.path, workspace.title)
+    const environments = registry?.environments
+    for (const workspace of registry?.list?.() ?? []) {
+      // Current DSH workspace records carry no path: the directory lives in the
+      // workspace's default environment. Keep reading `path` for older hosts.
+      let root = workspace?.path
+      if (typeof root !== 'string' || root.trim() === '') {
+        try {
+          root = environments?.mainDirectory?.(workspace?.defaultEnvironmentId)
+        } catch {
+          root = undefined // One broken environment must not hide the other workspaces.
+        }
+      }
+      add(root, workspace?.title)
+    }
   } catch {
     // The registry is optional; the configured root still works.
   }

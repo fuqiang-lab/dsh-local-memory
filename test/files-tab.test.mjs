@@ -159,9 +159,16 @@ function fixture() {
     get: name => (name === 'workspaceRegistry'
       ? {
           list: () => [
-            { path: roots.alpha, title: 'Alpha' },
-            { path: roots.zeta, title: 'Zeta' },
+            { id: 'ws-alpha', defaultEnvironmentId: 'env-alpha', title: 'Alpha' },
+            { id: 'ws-zeta', defaultEnvironmentId: 'env-zeta', title: 'Zeta' },
           ],
+          environments: {
+            mainDirectory: id => {
+              if (id === 'env-alpha') return roots.alpha
+              if (id === 'env-zeta') return roots.zeta
+              throw new Error('unknown environment')
+            },
+          },
         }
       : undefined),
   }

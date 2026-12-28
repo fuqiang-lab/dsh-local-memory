@@ -150,7 +150,17 @@ function fixture() {
   const entry = { options: { id: 'memory-local', name: 'dsh-local-memory' } }
   const ctx = {
     get: name => {
-      if (name === 'workspaceRegistry') return { list: () => [{ path: root, title: 'tab-project' }] }
+      if (name === 'workspaceRegistry') {
+        return {
+          list: () => [{ id: 'ws-tab', title: 'tab-project', defaultEnvironmentId: 'env-tab' }],
+          environments: {
+            mainDirectory: id => {
+              if (id !== 'env-tab') throw new Error('unknown environment')
+              return root
+            },
+          },
+        }
+      }
       if (name === 'configEditor') {
         return {
           entries: () => [entry],

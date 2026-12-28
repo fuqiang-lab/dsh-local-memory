@@ -14,7 +14,27 @@ import { createHostApi } from '../src/settings-api.js'
 
 const NOW = new Date('2026-12-13T12:00:00+08:00')
 
-function fixture({ withModel = false } = {}) {
+/**
+ * A stand-in for DSH's workspace registry. Workspaces point at an environment;
+ * the directory is reachable only through `environments.mainDirectory`.
+ */
+function workspaceRegistry(rows) {
+  const directories = new Map(rows
+    .filter(row => row.mainDirectory !== undefined)
+    .map(row => [row.defaultEnvironmentId, row.mainDirectory]))
+  return {
+    list: () => rows.map(({ mainDirectory, ...workspace }) => workspace),
+    environments: {
+      mainDirectory: id => {
+        const directory = directories.get(id)
+        if (directory === undefined) throw new Error('unknown environment')
+        return directory
+      },
+    },
+  }
+}
+
+function fixture({ withModel = false, registry } = {}) {
   const root = fixtureDir('dsh-mem-settings-')
   const profilePath = path.join(root, 'user.md')
   const paths = archivePaths(root)
@@ -57,9 +77,14 @@ function fixture({ withModel = false } = {}) {
       return value === undefined ? undefined : { value, source: 'test' }
     },
   }
+  const workspaces = typeof registry === 'function'
+    ? registry(root)
+    : registry ?? workspaceRegistry([
+      { id: 'ws-test', title: 'test-project', defaultEnvironmentId: 'env-test', mainDirectory: root },
+    ])
   const ctx = {
     get: name => {
-      if (name === 'workspaceRegistry') return { list: () => [{ path: root, title: 'test-project' }] }
+      if (name === 'workspaceRegistry') return workspaces
       if (name === 'credentials') return credentials
       if (name === 'configEditor') {
         return {
@@ -86,15 +111,50 @@ function fixture({ withModel = false } = {}) {
 }
 
 test('overview lists workspaces and the current model', async () => {
-  const { call, profilePath, cleanup } = fixture()
+  const { root, call, profilePath, cleanup } = fixture()
   try {
     const data = await call('overview')
     assert.equal(data.projects.length, 1)
-    assert.equal(data.projects[0].path === undefined, false)
+    assert.equal(data.projects[0].path, path.resolve(root))
+    assert.equal(data.projects[0].title, 'test-project')
     assert.equal(data.projects[0].archiveExists, true)
     assert.equal(data.profile.path, profilePath)
     assert.equal(data.model.route, 'none')
     assert.equal(data.plugin.writable, true)
+  } finally {
+    cleanup()
+  }
+})
+
+test('overview resolves workspace directories through default environments', async () => {
+  // The registry rows have no `path`; one environment fails to resolve and
+  // one legacy row still carries its directory directly.
+  let directories
+  const { call, cleanup } = fixture({
+    registry: root => {
+      directories = {
+        alpha: path.join(root, 'alpha'),
+        zeta: path.join(root, 'zeta'),
+        legacy: path.join(root, 'legacy'),
+      }
+      for (const directory of Object.values(directories)) fs.mkdirSync(directory, { recursive: true })
+      return workspaceRegistry([
+        { id: 'ws-zeta', title: 'Zeta', defaultEnvironmentId: 'env-zeta', mainDirectory: directories.zeta },
+        { id: 'ws-broken', title: 'Broken', defaultEnvironmentId: 'env-missing' },
+        { id: 'ws-alpha', title: 'Alpha', defaultEnvironmentId: 'env-alpha', mainDirectory: directories.alpha },
+        { id: 'ws-legacy', title: 'Legacy', path: directories.legacy },
+      ])
+    },
+  })
+  try {
+    const data = await call('overview')
+    assert.deepEqual(data.projects.map(project => project.title), ['Alpha', 'Legacy', 'Zeta'])
+    assert.deepEqual(data.projects.map(project => project.path), [
+      path.resolve(directories.alpha),
+      path.resolve(directories.legacy),
+      path.resolve(directories.zeta),
+    ])
+    assert.equal(data.projects.some(project => project.title === 'Broken'), false)
   } finally {
     cleanup()
   }

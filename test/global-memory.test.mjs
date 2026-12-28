@@ -338,7 +338,17 @@ function settingsFixture(overrides = {}) {
   const entry = { options: { id: 'memory-local', name: 'dsh-local-memory' } }
   const ctx = {
     get: name => {
-      if (name === 'workspaceRegistry') return { list: () => [{ path: made.root, title: 'test-project' }] }
+      if (name === 'workspaceRegistry') {
+        return {
+          list: () => [{ id: 'ws-test', title: 'test-project', defaultEnvironmentId: 'env-test' }],
+          environments: {
+            mainDirectory: id => {
+              if (id !== 'env-test') throw new Error('unknown environment')
+              return made.root
+            },
+          },
+        }
+      }
       if (name === 'configEditor') {
         return {
           entries: () => [entry],
